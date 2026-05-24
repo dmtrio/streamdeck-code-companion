@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+	<meta charset="utf-8" />
+	<title>Claude Companion — key preview</title>
+	<style>
+		:root { color-scheme: dark; }
+		body { margin: 0; font: 14px -apple-system, system-ui, sans-serif; background: #0a0a0a; color: #e2e8f0; }
+		header { padding: 16px 20px; border-bottom: 1px solid #1f2937; }
+		h1 { font-size: 15px; margin: 0; font-weight: 600; }
+		.sub { color: #64748b; font-size: 12px; margin-top: 4px; }
+		main { display: flex; gap: 40px; padding: 28px 20px; flex-wrap: wrap; align-items: flex-start; }
+		.stage { display: flex; gap: 28px; align-items: flex-end; }
+		.key { background: #000; border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.6); overflow: hidden; }
+		.key svg { display: block; }
+		.cap { text-align: center; color: #64748b; font-size: 11px; margin-top: 8px; }
+		.controls { display: grid; grid-template-columns: auto 1fr; gap: 12px 14px; align-items: center; min-width: 320px; }
+		label { color: #94a3b8; }
+		input[type=text] { background: #111827; border: 1px solid #374151; color: #e2e8f0; border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box; }
+		select { background: #111827; border: 1px solid #374151; color: #e2e8f0; border-radius: 6px; padding: 6px 8px; }
+		.fpsval { color: #38bdf8; font-variant-numeric: tabular-nums; }
+		code { background: #111827; padding: 1px 5px; border-radius: 4px; color: #93c5fd; }
+		.hint { grid-column: 1 / -1; color: #64748b; font-size: 12px; line-height: 1.5; }
+		.err { color: #f87171; padding: 20px; }
+	</style>
+</head>
+
+<body>
+	<header>
+		<h1>Claude Companion — key preview</h1>
+		<div class="sub">Edits to <code>src/render.ts</code> show here after <code>npm run preview</code> (rebuild + refresh).</div>
+	</header>
+
+	<main>
+		<div>
+			<div class="stage">
+				<div>
+					<div class="key" id="key144"></div>
+					<div class="cap">144&times;144 (@2x)</div>
+				</div>
+				<div>
+					<div class="key" id="key72"></div>
+					<div class="cap">72&times;72 (Mini)</div>
+				</div>
+			</div>
+		</div>
+
+		<div class="controls">
+			<label for="state">State</label>
+			<select id="state">
+				<option value="busy">busy (oscilloscope)</option>
+				<option value="rain">busy (matrix rain)</option>
+				<option value="idle">idle (blink)</option>
+				<option value="sleep">sleep</option>
+				<option value="question">question (static)</option>
+				<option value="qpulse">question (pulse)</option>
+				<option value="qwiggle">question (wiggle)</option>
+				<option value="error">error (smoke)</option>
+				<option value="neutral">disconnected (dot)</option>
+				<option value="robot-outline">disconnected (robot outline)</option>
+				<option value="unconfigured">unconfigured</option>
+			</select>
+
+			<label for="label">Label</label>
+			<input id="label" type="text" value="Luc" />
+
+			<label for="fps">FPS <span class="fpsval" id="fpsval">17</span></label>
+			<input id="fps" type="range" min="1" max="30" value="17" />
+
+			<label for="frame">Frame</label>
+			<span id="frameval" class="fpsval">0</span>
+
+			<div class="hint">
+				The <b>busy</b> oscilloscope is <code>busyFrame(label, i)</code> in <code>render.ts</code>
+				(<code>SCROLL_CYCLES</code> = scroll distance per loop, <code>BUSY_FRAME_COUNT</code> = loop length);
+				the deck frame rate is <code>FRAME_MS</code> in <code>keys.ts</code>.
+			</div>
+		</div>
+	</main>
+
+	<!-- IIFE global build (works over file://, no server). Exposes window.Render -->
+	<script src="render.js"></script>
+	<script>
+		(function () {
+			if (typeof Render === "undefined") {
+				document.querySelector("main").innerHTML =
+					'<div class="err">render.js failed to load. Run <code>npm run preview</code> to (re)build it.</div>';
+				return;
+			}
+			var k144 = document.getElementById("key144");
+			var k72 = document.getElementById("key72");
+			var stateEl = document.getElementById("state");
+			var labelEl = document.getElementById("label");
+			var fpsEl = document.getElementById("fps");
+			var fpsVal = document.getElementById("fpsval");
+			var frameVal = document.getElementById("frameval");
+
+			var frame = 0;
+			var timer = null;
+			var idleClosed = false;
+			var pulseOn = false;
+			var wiggleDeg = 0;
+			var wiggleScale = 1;
+			var FRAMEY = { busy: 1, rain: 1, error: 1, sleep: 1 }; // frame-index-driven states
+
+			function svgFor(state, label) {
+				switch (state) {
+					case "busy": return Render.busyFrame(label, frame);
+					case "rain": return Render.busyRainFrame(label, frame);
+					case "idle": return Render.idleSvg(label, idleClosed);
+					case "sleep": return Render.sleepFrame(label, frame);
+					case "question": return Render.questionSvg(label);
+					case "qpulse": return Render.questionPulseFrame(label, pulseOn);
+					case "qwiggle": return Render.questionWiggleFrame(label, wiggleDeg, wiggleScale);
+					case "error": return Render.errorFrame(label, frame);
+					case "robot-outline": return Render.robotOutlineSvg(label);
+					case "unconfigured": return Render.unconfiguredSvg();
+					default: return Render.neutralSvg(label);
+				}
+			}
+
+			function paint() {
+				var state = stateEl.value;
+				var svg = svgFor(state, labelEl.value);
+				k144.innerHTML = svg.replace("<svg ", '<svg width="144" height="144" ');
+				k72.innerHTML = svg.replace("<svg ", '<svg width="72" height="72" ');
+				frameVal.textContent = FRAMEY[state] ? (frame % Render.BUSY_FRAME_COUNT) : "—";
+			}
+
+			function restartTimer() {
+				if (timer) clearInterval(timer);
+				var fps = Number(fpsEl.value);
+				fpsVal.textContent = fps;
+				var v = stateEl.value;
+				idleClosed = false; pulseOn = false; wiggleDeg = 0; wiggleScale = 1;
+				if (FRAMEY[v]) {
+					timer = setInterval(function () { frame++; paint(); }, 1000 / fps);
+				} else if (v === "idle") {
+					// demo cadence — the real deck blinks every 1-3 minutes
+					var bt = 0, next = 20 + Math.floor(Math.random() * 20);
+					timer = setInterval(function () {
+						bt++;
+						if (bt === next) { idleClosed = true; paint(); }
+						else if (bt === next + 1) { idleClosed = false; paint(); next = bt + 20 + Math.floor(Math.random() * 20); }
+					}, 150);
+				} else if (v === "qpulse") {
+					timer = setInterval(function () { pulseOn = !pulseOn; paint(); }, 850);
+				} else if (v === "qwiggle") {
+					var wt = 0, burst = 83, len = 12; // ~5s between wiggles
+					timer = setInterval(function () {
+						wt++;
+						var into = wt - burst;
+						if (into >= 0 && into < len) {
+							var pr = into / len;
+							wiggleDeg = 20 * Math.sin(pr * Math.PI * 2 * 3);
+							wiggleScale = 1 + 0.25 * Math.sin(pr * Math.PI);
+							paint();
+						} else if (into === len) { wiggleDeg = 0; wiggleScale = 1; paint(); burst = wt + 83; }
+					}, 60);
+				}
+				paint();
+			}
+
+			stateEl.addEventListener("change", function () { frame = 0; restartTimer(); });
+			labelEl.addEventListener("input", paint);
+			fpsEl.addEventListener("input", restartTimer);
+			restartTimer();
+		})();
+	</script>
+</body>
+
+</html>

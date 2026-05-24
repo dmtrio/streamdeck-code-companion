@@ -1,0 +1,46 @@
+{
+	"Name": "Claude Companion",
+	"Version": "0.1.0.0",
+	"Author": "dmetr.io",
+	"Actions": [
+		{
+			"Name": "Claude Session",
+			"UUID": "io.dmetr.claude-companion.session",
+			"Icon": "imgs/actions/session/icon",
+			"Tooltip": "Shows the live state (busy / question / idle) of a named Claude Code session.",
+			"PropertyInspectorPath": "ui/session.html",
+			"Controllers": ["Keypad"],
+			"UserTitleEnabled": false,
+			"States": [
+				{
+					"Image": "imgs/actions/session/key",
+					"TitleAlignment": "middle"
+				}
+			]
+		}
+	],
+	"Category": "Claude Companion",
+	"CategoryIcon": "imgs/plugin/category-icon",
+	"CodePath": "bin/plugin.js",
+	"Description": "Stream Deck keys that show the live state of named Claude Code sessions (local and remote over SSH), driven by Claude Code hooks.",
+	"Icon": "imgs/plugin/marketplace",
+	"SDKVersion": 3,
+	"Software": {
+		"MinimumVersion": "7.1"
+	},
+	"OS": [
+		{
+			"Platform": "mac",
+			"MinimumVersion": "12"
+		},
+		{
+			"Platform": "windows",
+			"MinimumVersion": "10"
+		}
+	],
+	"Nodejs": {
+		"Version": "24",
+		"Debug": "enabled"
+	},
+	"UUID": "io.dmetr.claude-companion"
+}

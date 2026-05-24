@@ -1,0 +1,31 @@
+{
+	"name": "streamdeck-claude-companion",
+	"version": "0.1.0",
+	"description": "Stream Deck keys that show the live state (busy / question / idle) of named Claude Code sessions, local and remote.",
+	"author": "dmetr.io",
+	"license": "MIT",
+	"type": "module",
+	"scripts": {
+		"build": "rollup -c",
+		"watch": "rollup -c -w --watch.onEnd=\"streamdeck restart io.dmetr.claude-companion\"",
+		"preview": "rollup -c rollup.preview.mjs && open preview/index.html",
+		"validate": "streamdeck validate io.dmetr.claude-companion.sdPlugin",
+		"link": "streamdeck link io.dmetr.claude-companion.sdPlugin",
+		"pack": "streamdeck pack io.dmetr.claude-companion.sdPlugin"
+	},
+	"devDependencies": {
+		"@elgato/cli": "^1.7.4",
+		"@rollup/plugin-commonjs": "^29.0.2",
+		"@rollup/plugin-node-resolve": "^15.2.2",
+		"@rollup/plugin-terser": "^1.0.0",
+		"@rollup/plugin-typescript": "^12.1.0",
+		"@tsconfig/node20": "^20.1.2",
+		"@types/node": "~24.1.0",
+		"rollup": "^4.0.2",
+		"tslib": "^2.6.2",
+		"typescript": "^5.2.2"
+	},
+	"dependencies": {
+		"@elgato/streamdeck": "^2.1.0"
+	}
+}

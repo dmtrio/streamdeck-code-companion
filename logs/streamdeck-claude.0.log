@@ -1,0 +1,4 @@
+2026-05-23T15:58:29.045Z INFO  bridge: bridge listening on http://127.0.0.1:8765/event — token disabled
+2026-05-23T15:58:29.438Z INFO  bridge: Notification raw payload: {"hook_event_name":"Notification","message":"Claude needs your permission to use Bash","cwd":"/x/frontend"}
+2026-05-23T15:58:29.511Z INFO  bridge: Notification raw payload: {"hook_event_name":"Notification","message":"Claude is waiting for your input"}
+2026-05-23T15:58:29.727Z INFO  bridge: event PreToolUse for "nope" -> busy, but no key watches "nope"; ignored
