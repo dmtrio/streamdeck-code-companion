@@ -2,36 +2,69 @@
  * Registry that maps a session **name** to the Stream Deck key(s) watching it,
  * and paints those keys as session state changes.
  *
- * State lives per session name; keys are just displays. Several keys may watch
- * the same name (they all repaint together). The busy spinner runs as a single
- * per-name interval that paints every key in the bucket each tick, so keys that
- * appear mid-animation are picked up automatically.
+ * State lives per session name; keys are just displays. Several keys may watch the
+ * same name, and each key picks its own animation per state (Disconnected, Idle,
+ * Busy, Attention, Error, Sleep) — built-in or a drop-in custom animation.
+ *
+ * One interval per name drives everything at ~17fps. Each tick computes the image
+ * for every key from the elapsed time and that key's chosen style, then repaints
+ * **only when the image actually changed** (see {@link lastImgById}). That dedup is
+ * what keeps static styles (a dot, a still custom frame) from spamming `setImage`,
+ * and lets slow built-ins (the idle blink, the attention pulse) share the same
+ * fast loop as the busy animation without extra bookkeeping.
  */
 
 import streamDeck, { type KeyAction } from "@elgato/streamdeck";
-import { BUSY_FRAME_COUNT, busyFrame, busyRainFrame, errorFrame, errorSvg, idleSvg, neutralSvg, questionPulseFrame, questionSvg, questionWiggleFrame, robotOutlineSvg, SLEEP_FRAME_COUNT, sleepFrame, unconfiguredSvg } from "./render";
 
-export type SessionState = "busy" | "question" | "idle" | "offline" | "error";
+import {
+	BUSY_FRAME_COUNT,
+	busyCodeFrame,
+	busyFrame,
+	busyRainFrame,
+	errorFrame,
+	idleSvg,
+	neutralSvg,
+	questionPulseFrame,
+	questionSvg,
+	questionWiggleFrame,
+	randomCodeToken,
+	robotOutlineSvg,
+	SLEEP_FRAME_COUNT,
+	sleepFrame,
+	unconfiguredSvg
+} from "./render";
+import { customFrameCount, customImage, isCustom } from "./animations";
 
-/** Which busy animation a key shows while working. */
-export type BusyStyle = "scope" | "rain";
+export type SessionState = "busy" | "question" | "idle" | "offline" | "error" | "sleep";
 
-/** What a key shows when no session is connected. */
-export type OfflineStyle = "dot" | "robot";
-
-/** How the question state calls for attention. */
-export type QuestionStyle = "static" | "pulse" | "wiggle";
-
-/** Per-key options carried in from the Property Inspector. */
-export type KeyOptions = {
-	busyStyle?: BusyStyle;
-	offlineStyle?: OfflineStyle;
-	questionStyle?: QuestionStyle;
-	/** Minutes of idle before the robot falls asleep; 0/blank = never. */
-	sleepAfterMin?: number;
+/** Per-key animation choice for each state: a built-in style id or `custom:<dir>`. */
+export type KeyStyles = {
+	disconnected: string;
+	idle: string;
+	busy: string;
+	attention: string;
+	error: string;
+	sleep: string;
 };
 
-/** ~17 fps for a lively oscilloscope scroll. Raise the ms if traffic feels chatty. */
+/** Per-key options carried in from the Property Inspector. */
+export type KeyOptions = Partial<KeyStyles> & {
+	/** Minutes of idle before the key falls asleep; 0/blank = never. */
+	sleepAfterMin?: number;
+	/** Minutes a key may stay busy with no new activity before reverting to idle; 0/blank = never. */
+	busyTimeoutMin?: number;
+};
+
+const DEFAULT_STYLES: KeyStyles = {
+	disconnected: "robot",
+	idle: "face",
+	busy: "code",
+	attention: "pulse",
+	error: "smoke",
+	sleep: "zzz"
+};
+
+/** ~17 fps base tick. Per-key repaints are de-duped, so a slow style costs nothing extra. */
 const FRAME_MS = 60;
 
 const log = streamDeck.logger.createScope("keys");
@@ -46,20 +79,18 @@ function toImage(svg: string): string {
 
 const actionsByName = new Map<string, Map<string, KeyAction>>();
 const nameById = new Map<string, string>();
-const styleById = new Map<string, BusyStyle>();
-const offlineById = new Map<string, OfflineStyle>();
+const stylesById = new Map<string, KeyStyles>();
 const stateByName = new Map<string, SessionState>();
 const timerByName = new Map<string, NodeJS.Timeout>();
-const frameByName = new Map<string, number>();
-// Per-name behaviour for the timer-driven states (last attached key wins).
-const questionStyleByName = new Map<string, QuestionStyle>();
+const startedAtByName = new Map<string, number>();
 const sleepAfterMsByName = new Map<string, number>();
-const asleepByName = new Map<string, boolean>();
+const busyTimeoutMsByName = new Map<string, number>();
+const lastImgById = new Map<string, string>();
 
-/** Encode the busy frame for a key's chosen style. */
-function busyImage(style: BusyStyle, name: string, f: number): string {
-	return toImage(style === "rain" ? busyRainFrame(name, f) : busyFrame(name, f));
-}
+// Per-name schedules for the time-derived built-ins.
+const codeByName = new Map<string, { beat: number; word: string; color: string }>();
+const blinkByName = new Map<string, { next: number }>();
+const wiggleByName = new Map<string, { start: number }>();
 
 function bucket(name: string): Map<string, KeyAction> {
 	let b = actionsByName.get(name);
@@ -78,240 +109,246 @@ function stopTimer(name: string): void {
 	}
 }
 
-function offlineSvg(action: KeyAction, name: string): string {
-	return offlineById.get(action.id) === "robot" ? robotOutlineSvg(name) : neutralSvg(name);
+const rand = (min: number, max: number): number => min + Math.random() * (max - min);
+
+// --- time-derived built-in schedules --------------------------------------
+
+// Code-busy: a token shown for 360ms then blanked for 120ms, regenerated each beat.
+const CODE_BEAT_MS = 480;
+const CODE_SHOW_MS = 360;
+function codeFlash(name: string, elapsed: number): { word: string; color: string } {
+	const beat = Math.floor(elapsed / CODE_BEAT_MS);
+	let c = codeByName.get(name);
+	if (!c || c.beat !== beat) {
+		const t = randomCodeToken();
+		c = { beat, word: t.word, color: t.color };
+		codeByName.set(name, c);
+	}
+	const within = elapsed - beat * CODE_BEAT_MS;
+	return { word: within < CODE_SHOW_MS ? c.word : "", color: c.color };
 }
 
-function paintStatic(action: KeyAction, name: string, state: SessionState | undefined): void {
-	const svg =
-		state === "question" ? questionSvg(name)
-			: state === "idle" ? idleSvg(name)
-				: state === "error" ? errorSvg(name)
-					: offlineSvg(action, name); // "offline" + unknown both fall here
-	void action.setImage(toImage(svg));
+// Idle: a brief eye-blink every 1-3 minutes (a rare easter egg).
+const BLINK_MS = 170;
+function idleBlinkClosed(name: string, elapsed: number): boolean {
+	let b = blinkByName.get(name);
+	if (!b) {
+		b = { next: elapsed + rand(60_000, 180_000) };
+		blinkByName.set(name, b);
+	}
+	if (elapsed >= b.next + BLINK_MS) b.next = elapsed + rand(60_000, 180_000);
+	return elapsed >= b.next && elapsed < b.next + BLINK_MS;
 }
 
-function startBusy(name: string): void {
-	stopTimer(name);
-	frameByName.set(name, 0);
-	const tick = (): void => {
-		const b = actionsByName.get(name);
-		if (!b || b.size === 0) {
-			stopTimer(name);
-			return;
-		}
-		const f = frameByName.get(name) ?? 0;
-		// Each key may use a different busy style, so render per action.
-		for (const [id, a] of b) void a.setImage(busyImage(styleById.get(id) ?? "scope", name, f));
-		frameByName.set(name, (f + 1) % BUSY_FRAME_COUNT);
-	};
-	tick();
-	timerByName.set(name, setInterval(tick, FRAME_MS));
+// Attention wiggle: a short, exaggerated shake (with a slight grow) about every 5s.
+const WIGGLE_MS = 720;
+function wiggleParams(name: string, elapsed: number): { deg: number; scale: number } {
+	let w = wiggleByName.get(name);
+	if (!w) {
+		w = { start: elapsed + rand(4500, 5500) };
+		wiggleByName.set(name, w);
+	}
+	const into = elapsed - w.start;
+	if (into >= WIGGLE_MS) {
+		w.start = elapsed + rand(4500, 5500);
+		return { deg: 0, scale: 1 };
+	}
+	if (into < 0) return { deg: 0, scale: 1 };
+	const prog = into / WIGGLE_MS;
+	return { deg: 20 * Math.sin(prog * Math.PI * 2 * 3), scale: 1 + 0.25 * Math.sin(prog * Math.PI) };
 }
 
-function paintAll(name: string, svg: string): void {
-	const b = actionsByName.get(name);
-	if (!b) return;
-	const img = toImage(svg);
-	for (const a of b.values()) void a.setImage(img);
-}
+// --- per-key image resolution ---------------------------------------------
 
-/**
- * Idle behaviour: occasional eye-blink (a rare easter egg, every 1-3 minutes),
- * and — if configured — falling asleep after a stretch of inactivity so a key
- * that's been free a long time reads as dormant. Repaints only on transitions.
- */
-const IDLE_TICK_MS = 150;
-function randBlinkTicks(): number {
-	// 1-3 minutes, in 150ms ticks (400..1200).
-	return 400 + Math.floor(Math.random() * 800);
-}
-function startIdle(name: string): void {
-	stopTimer(name);
+/** The image a key should show right now, given the name's state and elapsed time. */
+function imageFor(name: string, id: string, state: SessionState, elapsed: number): string {
+	const st = stylesById.get(id) ?? DEFAULT_STYLES;
 	const sleepMs = sleepAfterMsByName.get(name) ?? 0;
-	asleepByName.set(name, false);
-	paintAll(name, idleSvg(name, false)); // eyes open now
-	let tick = 0;
-	let nextBlink = randBlinkTicks();
-	const interval = setInterval(() => {
-		const b = actionsByName.get(name);
-		if (!b || b.size === 0) {
-			stopTimer(name);
-			return;
-		}
-		tick++;
-		if (sleepMs > 0 && tick * IDLE_TICK_MS >= sleepMs) {
-			startSleep(name); // hands the timer over to the sleep animation
-			return;
-		}
-		if (tick === nextBlink) {
-			paintAll(name, idleSvg(name, true)); // close
-		} else if (tick === nextBlink + 1) {
-			paintAll(name, idleSvg(name, false)); // reopen
-			nextBlink = tick + randBlinkTicks();
-		}
-	}, IDLE_TICK_MS);
-	timerByName.set(name, interval);
-}
+	// Sleep is reached two ways: an explicit "sleep" state (Claude's idle_prompt), or
+	// the per-key idle timer expiring. Restart the sleep animation from frame 0 either way.
+	const fromTimeout = state === "idle" && sleepMs > 0 && elapsed >= sleepMs;
+	const asleep = state === "sleep" || fromTimeout;
+	const sleepElapsed = fromTimeout ? elapsed - sleepMs : elapsed;
 
-/** Sleep: animated white "z"s rising; entered after a configured idle stretch. */
-const SLEEP_TICK_MS = 200;
-function startSleep(name: string): void {
-	stopTimer(name);
-	asleepByName.set(name, true);
-	frameByName.set(name, 0);
-	const interval = setInterval(() => {
-		const b = actionsByName.get(name);
-		if (!b || b.size === 0) {
-			stopTimer(name);
-			return;
-		}
-		const f = frameByName.get(name) ?? 0;
-		paintAll(name, sleepFrame(name, f));
-		frameByName.set(name, (f + 1) % SLEEP_FRAME_COUNT);
-	}, SLEEP_TICK_MS);
-	timerByName.set(name, interval);
-}
-
-/** Error: static red face with smoke puffs rising off the top. */
-function startError(name: string): void {
-	stopTimer(name);
-	frameByName.set(name, 0);
-	const interval = setInterval(() => {
-		const b = actionsByName.get(name);
-		if (!b || b.size === 0) {
-			stopTimer(name);
-			return;
-		}
-		const f = frameByName.get(name) ?? 0;
-		paintAll(name, errorFrame(name, f));
-		frameByName.set(name, (f + 1) % BUSY_FRAME_COUNT);
-	}, FRAME_MS);
-	timerByName.set(name, interval);
-}
-
-/**
- * Question attention animation per the name's chosen style: a colour-toggling
- * pulse (~every 1.7s) or an occasional wiggle (~every 25-30s). "static" paints once.
- */
-const Q_TICK_MS = 60;
-function randWiggleTicks(): number {
-	return Math.round((4500 + Math.random() * 1000) / Q_TICK_MS); // ~5s between wiggles
-}
-function startQuestion(name: string): void {
-	stopTimer(name);
-	const style = questionStyleByName.get(name) ?? "pulse";
-
-	if (style === "static") {
-		paintAll(name, questionSvg(name));
-		return;
+	// Which of the six per-key styles applies, and the SVG fallback when a custom one is chosen.
+	let style: string;
+	let builtin: () => string;
+	if (state === "offline") {
+		style = st.disconnected;
+		builtin = () => (st.disconnected === "robot" ? robotOutlineSvg(name) : neutralSvg(name));
+	} else if (asleep) {
+		style = st.sleep;
+		builtin = () => sleepFrame(name, Math.floor(sleepElapsed / 200) % SLEEP_FRAME_COUNT);
+	} else if (state === "idle") {
+		style = st.idle;
+		builtin = () => idleSvg(name, idleBlinkClosed(name, elapsed));
+	} else if (state === "busy") {
+		style = st.busy;
+		builtin = () => {
+			if (st.busy === "code") {
+				const c = codeFlash(name, elapsed);
+				return busyCodeFrame(name, c.word, c.color);
+			}
+			const f = Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT;
+			return st.busy === "rain" ? busyRainFrame(name, f) : busyFrame(name, f);
+		};
+	} else if (state === "question") {
+		style = st.attention;
+		builtin = () => {
+			if (st.attention === "static") return questionSvg(name);
+			if (st.attention === "wiggle") {
+				const w = wiggleParams(name, elapsed);
+				return questionWiggleFrame(name, w.deg, w.scale);
+			}
+			return questionPulseFrame(name, Math.floor(elapsed / 850) % 2 === 1);
+		};
+	} else {
+		style = st.error;
+		builtin = () => errorFrame(name, Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT);
 	}
 
-	if (style === "pulse") {
-		let on = false;
-		paintAll(name, questionPulseFrame(name, false));
-		const interval = setInterval(() => {
-			const b = actionsByName.get(name);
-			if (!b || b.size === 0) {
+	if (isCustom(style)) {
+		const img = customImage(style, name, asleep ? sleepElapsed : elapsed);
+		if (img) return img; // else the folder vanished — fall through to the built-in
+	}
+	return toImage(builtin());
+}
+
+/** Whether a key's current style changes over time (so the name needs a ticking timer). */
+function animates(state: SessionState, st: KeyStyles, sleepMs: number): boolean {
+	switch (state) {
+		case "busy":
+		case "error":
+			return true;
+		case "sleep":
+			return isCustom(st.sleep) ? customFrameCount(st.sleep) > 1 : true; // built-in z's animate
+		case "idle":
+			if (sleepMs > 0) return true; // need to tick to cross into sleep
+			return isCustom(st.idle) ? customFrameCount(st.idle) > 1 : true; // built-in face blinks
+		case "question":
+			return isCustom(st.attention) ? customFrameCount(st.attention) > 1 : st.attention !== "static";
+		case "offline":
+			return isCustom(st.disconnected) ? customFrameCount(st.disconnected) > 1 : false;
+	}
+}
+
+function paintTick(name: string): void {
+	const b = actionsByName.get(name);
+	if (!b) return;
+	const state = stateByName.get(name) ?? "offline";
+	const elapsed = Date.now() - (startedAtByName.get(name) ?? Date.now());
+
+	// Busy watchdog: an interrupted/abandoned turn fires no hook, so a key can sit
+	// busy forever. If the user configured a timeout, fall back to idle once the busy
+	// state has gone quiet that long. `startedAtByName` resets on every busy event, so
+	// this only trips after genuine silence. Off (0) by default — opt-in, because a
+	// single long-running tool would otherwise false-trip to idle. Not applied to
+	// "question": a pending prompt may legitimately wait a long time, and reverting it
+	// to idle would hide that something needs you.
+	if (state === "busy") {
+		const t = busyTimeoutMsByName.get(name) ?? 0;
+		if (t > 0 && elapsed >= t) {
+			setState(name, "idle");
+			return;
+		}
+	}
+
+	for (const [id, a] of b) {
+		const img = imageFor(name, id, state, elapsed);
+		if (lastImgById.get(id) !== img) {
+			lastImgById.set(id, img);
+			void a.setImage(img);
+		}
+	}
+}
+
+/** Start the per-name interval if any watching key has a style that animates in this state. */
+function startTimerIfNeeded(name: string): void {
+	stopTimer(name);
+	const b = actionsByName.get(name);
+	if (!b || b.size === 0) return;
+	const state = stateByName.get(name) ?? "offline";
+	const sleepMs = sleepAfterMsByName.get(name) ?? 0;
+	let animated = false;
+	for (const id of b.keys()) {
+		if (animates(state, stylesById.get(id) ?? DEFAULT_STYLES, sleepMs)) {
+			animated = true;
+			break;
+		}
+	}
+	if (!animated) return;
+	timerByName.set(
+		name,
+		setInterval(() => {
+			const bb = actionsByName.get(name);
+			if (!bb || bb.size === 0) {
 				stopTimer(name);
 				return;
 			}
-			on = !on;
-			paintAll(name, questionPulseFrame(name, on));
-		}, 850);
-		timerByName.set(name, interval);
-		return;
-	}
-
-	// wiggle: a short, exaggerated shake (with a slight grow) about every 5s
-	paintAll(name, questionWiggleFrame(name, 0, 1));
-	let tick = 0;
-	let burstStart = randWiggleTicks();
-	const burstLen = 12; // ~720ms
-	const interval = setInterval(() => {
-		const b = actionsByName.get(name);
-		if (!b || b.size === 0) {
-			stopTimer(name);
-			return;
-		}
-		tick++;
-		const into = tick - burstStart;
-		if (into >= 0 && into < burstLen) {
-			const prog = into / burstLen;
-			const deg = 20 * Math.sin(prog * Math.PI * 2 * 3); // 3 swings, ±20°
-			const scale = 1 + 0.25 * Math.sin(prog * Math.PI); // grow to 1.25 mid-shake
-			paintAll(name, questionWiggleFrame(name, deg, scale));
-		} else if (into === burstLen) {
-			paintAll(name, questionWiggleFrame(name, 0, 1)); // settle
-			burstStart = tick + randWiggleTicks();
-		}
-	}, Q_TICK_MS);
-	timerByName.set(name, interval);
+			paintTick(name);
+		}, FRAME_MS)
+	);
 }
 
-/** Bind (or rebind, on rename) a key action to a session name and paint it. */
+/** Bind (or rebind, on rename/settings change) a key action to a session name and paint it. */
 export function attach(action: KeyAction, rawName: string, opts: KeyOptions = {}): void {
 	const name = rawName.trim();
 	const id = action.id;
-	const style = opts.busyStyle ?? "scope";
 	const prev = nameById.get(id);
 
 	if (prev && prev !== name) detach(id);
 
 	if (!name) {
 		nameById.delete(id);
-		styleById.delete(id);
-		offlineById.delete(id);
+		stylesById.delete(id);
+		lastImgById.delete(id);
 		void action.setImage(toImage(unconfiguredSvg()));
 		return;
 	}
 
+	const styles: KeyStyles = {
+		disconnected: opts.disconnected ?? DEFAULT_STYLES.disconnected,
+		idle: opts.idle ?? DEFAULT_STYLES.idle,
+		busy: opts.busy ?? DEFAULT_STYLES.busy,
+		attention: opts.attention ?? DEFAULT_STYLES.attention,
+		error: opts.error ?? DEFAULT_STYLES.error,
+		sleep: opts.sleep ?? DEFAULT_STYLES.sleep
+	};
+
 	bucket(name).set(id, action);
 	nameById.set(id, name);
-	styleById.set(id, style);
-	offlineById.set(id, opts.offlineStyle ?? "dot");
-	questionStyleByName.set(name, opts.questionStyle ?? "pulse");
+	stylesById.set(id, styles);
 	sleepAfterMsByName.set(name, opts.sleepAfterMin && opts.sleepAfterMin > 0 ? opts.sleepAfterMin * 60_000 : 0);
+	busyTimeoutMsByName.set(name, opts.busyTimeoutMin && opts.busyTimeoutMin > 0 ? opts.busyTimeoutMin * 60_000 : 0);
+	if (!startedAtByName.has(name)) startedAtByName.set(name, Date.now());
 
-	const state = stateByName.get(name);
-	if (state === "busy") {
-		void action.setImage(busyImage(style, name, frameByName.get(name) ?? 0));
-		if (!timerByName.has(name)) startBusy(name);
-	} else if (state === "idle") {
-		if (asleepByName.get(name)) {
-			void action.setImage(toImage(sleepFrame(name, frameByName.get(name) ?? 0)));
-			if (!timerByName.has(name)) startSleep(name);
-		} else {
-			void action.setImage(toImage(idleSvg(name, false)));
-			if (!timerByName.has(name)) startIdle(name);
-		}
-	} else if (state === "question") {
-		void action.setImage(toImage(questionSvg(name)));
-		if (!timerByName.has(name)) startQuestion(name);
-	} else if (state === "error") {
-		void action.setImage(toImage(errorFrame(name, frameByName.get(name) ?? 0)));
-		if (!timerByName.has(name)) startError(name);
-	} else {
-		paintStatic(action, name, state);
-	}
-	log.debug(`attached key ${id} -> "${name}" (state=${state ?? "neutral"}, busy=${style}, q=${opts.questionStyle ?? "pulse"})`);
+	// Paint this key immediately (don't disturb the shared clock for keys already running).
+	const state = stateByName.get(name) ?? "offline";
+	const img = imageFor(name, id, state, Date.now() - (startedAtByName.get(name) ?? Date.now()));
+	lastImgById.set(id, img);
+	void action.setImage(img);
+	startTimerIfNeeded(name);
+
+	log.debug(`attached key ${id} -> "${name}" (state=${state}, busy=${styles.busy}, attention=${styles.attention})`);
 }
 
 /** Remove a key action (key disappeared, page/folder change, settings rename). */
 export function detach(id: string): void {
 	const name = nameById.get(id);
 	nameById.delete(id);
-	styleById.delete(id);
-	offlineById.delete(id);
+	stylesById.delete(id);
+	lastImgById.delete(id);
 	if (!name) return;
 	const b = actionsByName.get(name);
 	b?.delete(id);
 	if (b && b.size === 0) {
 		stopTimer(name);
 		actionsByName.delete(name);
-		asleepByName.delete(name);
-		// stateByName is intentionally kept: a key reappearing for this name
-		// restores its last known state.
+		startedAtByName.delete(name);
+		codeByName.delete(name);
+		blinkByName.delete(name);
+		wiggleByName.delete(name);
+		// stateByName / sleepAfterMsByName kept: a key reappearing restores its last state.
 	}
 }
 
@@ -321,22 +358,17 @@ export function detach(id: string): void {
  */
 export function setState(name: string, state: SessionState): boolean {
 	const b = actionsByName.get(name);
-	if (!b || b.size === 0) {
-		return false;
-	}
+	if (!b || b.size === 0) return false;
+
 	stateByName.set(name, state);
-	if (state === "busy") {
-		startBusy(name);
-	} else if (state === "idle") {
-		startIdle(name);
-	} else if (state === "question") {
-		startQuestion(name);
-	} else if (state === "error") {
-		startError(name);
-	} else {
-		stopTimer(name);
-		for (const a of b.values()) paintStatic(a, name, state);
-	}
+	startedAtByName.set(name, Date.now());
+	codeByName.delete(name);
+	blinkByName.delete(name);
+	wiggleByName.delete(name);
+	for (const id of b.keys()) lastImgById.delete(id);
+
+	paintTick(name);
+	startTimerIfNeeded(name);
 	return true;
 }
 

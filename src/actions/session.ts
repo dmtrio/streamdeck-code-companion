@@ -1,31 +1,59 @@
 import { spawn } from "node:child_process";
 
-import streamDeck, { action, type DidReceiveSettingsEvent, type KeyDownEvent, SingletonAction, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
+import streamDeck, { action, type DidReceiveSettingsEvent, type KeyDownEvent, type SendToPluginEvent, SingletonAction, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
-import { attach, type BusyStyle, detach, getHostApp, type KeyOptions, type OfflineStyle, type QuestionStyle } from "../keys";
+import { attach, detach, getHostApp, type KeyOptions } from "../keys";
+import { DATASOURCE, ensureAnimationsDir, menuItems, refresh } from "../animations";
 
-/** Per-key settings, configured in the Property Inspector. */
+/** Reveal a folder in the OS file manager (Finder / Explorer / xdg). */
+function openFolder(dir: string): void {
+	const log = streamDeck.logger.createScope("animations");
+	let cmd: string;
+	if (process.platform === "win32") cmd = "explorer";
+	else if (process.platform === "darwin") cmd = "/usr/bin/open";
+	else cmd = "xdg-open";
+	try {
+		const child = spawn(cmd, [dir], { stdio: "ignore" });
+		child.on("error", (err) => log.error(`failed to open ${dir}: ${err}`));
+	} catch (err) {
+		log.error(`failed to open ${dir}`, err);
+	}
+}
+
+/**
+ * Per-key settings, configured in the Property Inspector. Each state has its own
+ * animation choice (a built-in style id, or `custom:<dir>` for a drop-in animation).
+ */
 export type SessionSettings = {
 	/** The session name this key watches; matched against the hook's CLAUDE_BUTTON (or cwd basename). */
 	name?: string;
 	/** Optional override for the app to focus on press; blank = use the auto-detected host app. */
 	focusApp?: string;
-	/** Which busy animation to show while working: "scope" (oscilloscope) or "rain" (matrix). */
-	busyStyle?: BusyStyle;
-	/** What to show when no session is connected: "dot" or "robot" (grey outline). */
-	offlineStyle?: OfflineStyle;
-	/** How the question state calls for attention: "static", "pulse", or "wiggle". */
-	questionStyle?: QuestionStyle;
-	/** Minutes idle before the robot sleeps (string from the PI field); blank/0 = never. */
+	disconnectedStyle?: string;
+	idleStyle?: string;
+	busyStyle?: string;
+	attentionStyle?: string;
+	errorStyle?: string;
+	sleepStyle?: string;
+	/** Minutes idle before the key sleeps (string from the PI field); blank/0 = never. */
 	sleepAfter?: string;
+	/** Minutes busy with no activity before reverting to idle (string from the PI field); blank/0 = never. */
+	busyTimeout?: string;
+	/** Legacy keys from v0.1 (pre per-state dropdowns); read as fallbacks. */
+	offlineStyle?: string;
+	questionStyle?: string;
 };
 
 function toOptions(s: SessionSettings): KeyOptions {
 	return {
-		busyStyle: s.busyStyle,
-		offlineStyle: s.offlineStyle,
-		questionStyle: s.questionStyle,
-		sleepAfterMin: Number(s.sleepAfter) || 0
+		disconnected: s.disconnectedStyle ?? s.offlineStyle,
+		idle: s.idleStyle,
+		busy: s.busyStyle,
+		attention: s.attentionStyle ?? s.questionStyle,
+		error: s.errorStyle,
+		sleep: s.sleepStyle,
+		sleepAfterMin: Number(s.sleepAfter) || 0,
+		busyTimeoutMin: Number(s.busyTimeout) || 0
 	};
 }
 
@@ -35,7 +63,7 @@ function toOptions(s: SessionSettings): KeyOptions {
  * paints state onto the key; pressing it brings the session's app forward so you
  * can see and answer the prompt (focus-first — answering blind is useless).
  */
-@action({ UUID: "io.dmetr.claude-companion.session" })
+@action({ UUID: "io.dmetr.code-companion.session" })
 export class ClaudeSession extends SingletonAction<SessionSettings> {
 	override onWillAppear(ev: WillAppearEvent<SessionSettings>): void {
 		const s = ev.payload.settings;
@@ -49,6 +77,29 @@ export class ClaudeSession extends SingletonAction<SessionSettings> {
 
 	override onWillDisappear(ev: WillDisappearEvent<SessionSettings>): void {
 		detach(ev.action.id);
+	}
+
+	/**
+	 * Populate the per-state animation dropdowns. Each `<sdpi-select datasource="…">`
+	 * asks for its list when the Property Inspector opens; we reply with the built-in
+	 * options for that state plus any drop-in custom animations. A refresh request
+	 * (the user hit the dropdown's refresh button) re-reads the animations folder so
+	 * newly added animations appear without restarting the plugin.
+	 */
+	override onSendToPlugin(ev: SendToPluginEvent<{ event?: string; isRefresh?: boolean }, SessionSettings>): void {
+		const event = ev.payload?.event;
+		if (!event) return;
+
+		// "Open animations folder" button: create it if missing, then reveal it.
+		if (event === "openAnimations") {
+			openFolder(ensureAnimationsDir());
+			return;
+		}
+
+		const state = DATASOURCE[event];
+		if (!state) return;
+		if (ev.payload?.isRefresh) refresh();
+		void streamDeck.ui.sendToPropertyInspector({ event, items: menuItems(state) });
 	}
 
 	override onKeyDown(ev: KeyDownEvent<SessionSettings>): void {

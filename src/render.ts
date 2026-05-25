@@ -163,6 +163,37 @@ export function busyRainFrame(label: string, frameIndex: number): string {
 	return frame("#0b1220", robotChassis("#04140a") + screen, label, "#86efac");
 }
 
+// Generic coding tokens + a syntax-highlight palette for the "code" busy style.
+const CODE_WORDS = [
+	"const", "let", "var", "def", "fn", "func", "for", "while", "if", "else",
+	"map", "each", "async", "await", "return", "yield", "class", "new", "this",
+	"self", "import", "from", "try", "catch", "match", "null", "nil", "true",
+	"false", "void", "int", "str", "list", "dict", "enum", "&&", "||", "=>",
+	"->", "::", "??", "?.", "===", "!=", "{}", "[]", "()", "<>", "|>"
+];
+const CODE_COLORS = [
+	"#c586c0", "#569cd6", "#4ec9b0", "#ce9178", "#dcdcaa", "#9cdcfe",
+	"#b5cea8", "#d7ba7d", "#4fc1ff", "#f44747", "#ffd700", "#73c991"
+];
+
+/** A fresh random (token, color) pair for the code-flash busy animation. */
+export function randomCodeToken(): { word: string; color: string } {
+	return {
+		word: CODE_WORDS[Math.floor(Math.random() * CODE_WORDS.length)],
+		color: CODE_COLORS[Math.floor(Math.random() * CODE_COLORS.length)]
+	};
+}
+
+/** Busy "code" frame: a single token flashed on the screen in a highlight color. */
+export function busyCodeFrame(label: string, word: string, color: string): string {
+	const size = Math.min(26, Math.round(96 / Math.max(1, word.length)));
+	const inner = `<g clip-path="url(#rb-screen)">`
+		+ `<text x="72" y="${65 + Math.round(size / 3)}" text-anchor="middle" `
+		+ `font-family="ui-monospace,Menlo,Consolas,monospace" font-size="${size}" font-weight="700" fill="${color}">${esc(word)}</text>`
+		+ `</g>`;
+	return frame("#0b1220", robotChassis("#0a0e14") + inner, label, "#cbd5e1");
+}
+
 /** Needs your input — robot with a bold amber "?" (base / static). */
 export function questionSvg(label: string): string {
 	return frame("#0b1220", robotChassis("#241a06") + qMark(true, 0), label, "#fde68a");

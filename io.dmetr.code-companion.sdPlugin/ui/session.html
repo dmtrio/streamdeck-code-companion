@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+
+<head lang="en">
+	<title>Code Companion — Session</title>
+	<meta charset="utf-8" />
+	<script src="https://sdpi-components.dev/releases/v4/sdpi-components.js"></script>
+</head>
+
+<body>
+	<!--
+		One field: the session name this key watches. It must match the
+		CLAUDE_BUTTON you launch Claude with (e.g. `CLAUDE_BUTTON=frontend claude`),
+		or the basename of the session's working directory when CLAUDE_BUTTON is unset.
+	-->
+	<sdpi-item label="Session name">
+		<sdpi-textfield setting="name" placeholder="e.g. frontend" required></sdpi-textfield>
+	</sdpi-item>
+	<sdpi-item>
+		<small style="opacity: 0.7;">
+			Match the name passed at launch: <code>CLAUDE_BUTTON=frontend claude</code>.
+			Leave it equal to your project folder name to use the cwd fallback.
+		</small>
+	</sdpi-item>
+
+	<sdpi-item label="Focus on press">
+		<sdpi-textfield setting="focusApp" placeholder="auto-detect"></sdpi-textfield>
+	</sdpi-item>
+	<sdpi-item>
+		<small style="opacity: 0.7;">
+			Leave blank to <b>auto-detect</b> the app your session runs in and focus it on press.
+			Only set this to override (e.g. <code>Terminal</code>, <code>iTerm</code>, <code>Ghostty</code>),
+			or for remote sessions where auto-detect can't see your local terminal.
+		</small>
+	</sdpi-item>
+
+	<!--
+		Per-state animations. Each dropdown is populated by the plugin (the `datasource`
+		attribute → onSendToPlugin in actions/session.ts): the built-in styles for that
+		state, plus any drop-in custom animations found in
+		~/.config/streamdeck-code-companion/animations/. Drop a folder there and reopen
+		this panel to see it listed under "Custom".
+	-->
+	<sdpi-item label="Disconnected">
+		<sdpi-select setting="disconnectedStyle" datasource="animsDisconnected" default="robot"></sdpi-select>
+	</sdpi-item>
+
+	<sdpi-item label="Idle">
+		<sdpi-select setting="idleStyle" datasource="animsIdle" default="face"></sdpi-select>
+	</sdpi-item>
+
+	<sdpi-item label="Busy">
+		<sdpi-select setting="busyStyle" datasource="animsBusy" default="code"></sdpi-select>
+	</sdpi-item>
+
+	<sdpi-item label="Attention">
+		<sdpi-select setting="attentionStyle" datasource="animsAttention" default="pulse"></sdpi-select>
+	</sdpi-item>
+
+	<sdpi-item label="Error">
+		<sdpi-select setting="errorStyle" datasource="animsError" default="smoke"></sdpi-select>
+	</sdpi-item>
+
+	<sdpi-item label="Sleep">
+		<sdpi-select setting="sleepStyle" datasource="animsSleep" default="zzz"></sdpi-select>
+	</sdpi-item>
+
+	<sdpi-item label="Sleep timer (min)">
+		<sdpi-textfield setting="sleepAfter" type="number" placeholder="0 = never"></sdpi-textfield>
+	</sdpi-item>
+	<sdpi-item>
+		<small style="opacity: 0.7;">
+			Minutes a connected session can sit idle before it falls asleep (showing the Sleep animation).
+			Blank or 0 = never sleeps.
+		</small>
+	</sdpi-item>
+
+	<sdpi-item label="Busy timeout (min)">
+		<sdpi-textfield setting="busyTimeout" type="number" placeholder="0 = never"></sdpi-textfield>
+	</sdpi-item>
+	<sdpi-item>
+		<small style="opacity: 0.7;">
+			Safety net for interrupted turns: if the key stays Busy this long with no new activity, it
+			returns to Idle. Set it above your longest normal tool run (a long build/test would otherwise
+			trip it). Blank or 0 = never (stays Busy until the next event).
+		</small>
+	</sdpi-item>
+
+	<sdpi-item label="Custom animations">
+		<sdpi-button onclick="SDPIComponents.streamDeckClient.send('sendToPlugin', { event: 'openAnimations' })">
+			Open animations folder
+		</sdpi-button>
+	</sdpi-item>
+	<sdpi-item>
+		<small style="opacity: 0.7;">
+			Drop a frame folder in there, then reopen this panel to pick it in any dropdown above.
+			See <code>docs/custom-animations.md</code> for the format and a ready-to-paste LLM prompt.
+		</small>
+	</sdpi-item>
+</body>
+
+</html>
