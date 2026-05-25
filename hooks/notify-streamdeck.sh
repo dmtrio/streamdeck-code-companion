@@ -3,9 +3,10 @@
 # Forward a Claude Code hook event to the Stream Deck Claude Companion bridge.
 #
 # Wired into ~/.claude/settings.json for UserPromptSubmit / PreToolUse /
-# PostToolUse / Notification / Stop. The raw hook JSON arrives on stdin and is
-# forwarded unchanged; the session name + host app ride along as HTTP headers
-# (the hook payload itself carries neither env vars nor the host terminal).
+# PostToolUse / PostToolUseFailure / Notification / Stop / StopFailure /
+# SessionStart / SessionEnd. The raw hook JSON arrives on stdin and is forwarded
+# unchanged; the session name + host app ride along as HTTP headers (the hook
+# payload itself carries neither env vars nor the host terminal).
 #
 # Host-app auto-detection: the hook runs as a descendant of the Claude process,
 # which lives inside the terminal/editor. We walk the process tree up to the

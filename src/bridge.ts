@@ -41,7 +41,7 @@ type HookPayload = {
 };
 
 /** States that may be set explicitly via the X-Claude-State header. */
-const VALID_STATES = ["busy", "question", "idle", "offline", "error"] as const;
+const VALID_STATES = ["busy", "question", "idle", "offline", "error", "sleep"] as const;
 
 /**
  * An explicit state from the `X-Claude-State` header, bypassing event mapping.
@@ -70,6 +70,9 @@ function classify(payload: HookPayload): SessionState | null {
 			return "busy";
 		case "Stop":
 			return "idle";
+		case "StopFailure": // the turn ended on an API error
+		case "PostToolUseFailure": // a tool call failed
+			return "error";
 		case "Notification":
 			return classifyNotification(payload);
 		default:
@@ -92,7 +95,7 @@ function classifyNotification(p: HookPayload): SessionState | null {
 		case "elicitation_dialog":
 			return "question";
 		case "idle_prompt":
-			return "idle";
+			return "sleep"; // Claude has been waiting a while — doze the bot off
 		case "auth_success":
 			return null; // not a session state
 	}
@@ -100,7 +103,7 @@ function classifyNotification(p: HookPayload): SessionState | null {
 	// Fallback for builds that don't send notification_type.
 	const msg = `${p.message ?? ""}`.toLowerCase();
 	if (/permission|elicit|approve|confirm|allow/.test(msg)) return "question";
-	if (/waiting for your input|idle/.test(msg)) return "idle";
+	if (/waiting for your input|idle/.test(msg)) return "sleep";
 	return "question";
 }
 
