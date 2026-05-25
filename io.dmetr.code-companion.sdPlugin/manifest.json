@@ -1,15 +1,17 @@
 {
-	"Name": "Claude Companion",
+	"Name": "Code Companion",
 	"Version": "0.1.0.0",
 	"Author": "dmetr.io",
 	"Actions": [
 		{
-			"Name": "Claude Session",
-			"UUID": "io.dmetr.claude-companion.session",
+			"Name": "Session",
+			"UUID": "io.dmetr.code-companion.session",
 			"Icon": "imgs/actions/session/icon",
-			"Tooltip": "Shows the live state (busy / question / idle) of a named Claude Code session.",
+			"Tooltip": "Shows the live state (busy / question / idle) of a named coding-agent session.",
 			"PropertyInspectorPath": "ui/session.html",
-			"Controllers": ["Keypad"],
+			"Controllers": [
+				"Keypad"
+			],
 			"UserTitleEnabled": false,
 			"States": [
 				{
@@ -19,10 +21,10 @@
 			]
 		}
 	],
-	"Category": "Claude Companion",
+	"Category": "Code Companion",
 	"CategoryIcon": "imgs/plugin/category-icon",
 	"CodePath": "bin/plugin.js",
-	"Description": "Stream Deck keys that show the live state of named Claude Code sessions (local and remote over SSH), driven by Claude Code hooks.",
+	"Description": "Stream Deck keys that show the live state of named coding-agent sessions (local and remote over SSH), driven by coding-agent hooks (e.g. Claude Code).",
 	"Icon": "imgs/plugin/marketplace",
 	"SDKVersion": 3,
 	"Software": {
@@ -42,5 +44,5 @@
 		"Version": "24",
 		"Debug": "enabled"
 	},
-	"UUID": "io.dmetr.claude-companion"
+	"UUID": "io.dmetr.code-companion"
 }

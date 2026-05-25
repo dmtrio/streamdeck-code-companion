@@ -3,7 +3,7 @@
 
 <head>
 	<meta charset="utf-8" />
-	<title>Claude Companion — key preview</title>
+	<title>Code Companion — key preview</title>
 	<style>
 		:root { color-scheme: dark; }
 		body { margin: 0; font: 14px -apple-system, system-ui, sans-serif; background: #0a0a0a; color: #e2e8f0; }
@@ -28,7 +28,7 @@
 
 <body>
 	<header>
-		<h1>Claude Companion — key preview</h1>
+		<h1>Code Companion — key preview</h1>
 		<div class="sub">Edits to <code>src/render.ts</code> show here after <code>npm run preview</code> (rebuild + refresh).</div>
 	</header>
 
@@ -51,6 +51,7 @@
 			<select id="state">
 				<option value="busy">busy (oscilloscope)</option>
 				<option value="rain">busy (matrix rain)</option>
+				<option value="code">busy (code keywords)</option>
 				<option value="idle">idle (blink)</option>
 				<option value="sleep">sleep</option>
 				<option value="question">question (static)</option>
@@ -102,12 +103,15 @@
 			var pulseOn = false;
 			var wiggleDeg = 0;
 			var wiggleScale = 1;
+			var codeWord = "const";
+			var codeColor = "#569cd6";
 			var FRAMEY = { busy: 1, rain: 1, error: 1, sleep: 1 }; // frame-index-driven states
 
 			function svgFor(state, label) {
 				switch (state) {
 					case "busy": return Render.busyFrame(label, frame);
 					case "rain": return Render.busyRainFrame(label, frame);
+					case "code": return Render.busyCodeFrame(label, codeWord, codeColor);
 					case "idle": return Render.idleSvg(label, idleClosed);
 					case "sleep": return Render.sleepFrame(label, frame);
 					case "question": return Render.questionSvg(label);
@@ -136,6 +140,14 @@
 				idleClosed = false; pulseOn = false; wiggleDeg = 0; wiggleScale = 1;
 				if (FRAMEY[v]) {
 					timer = setInterval(function () { frame++; paint(); }, 1000 / fps);
+				} else if (v === "code") {
+					var ct = 0;
+					timer = setInterval(function () {
+						var phase = ct % 8; // 6/8 show, 2/8 blank
+						if (phase === 0) { var t = Render.randomCodeToken(); codeWord = t.word; codeColor = t.color; paint(); }
+						else if (phase === 6) { codeWord = ""; paint(); }
+						ct++;
+					}, 60);
 				} else if (v === "idle") {
 					// demo cadence — the real deck blinks every 1-3 minutes
 					var bt = 0, next = 20 + Math.floor(Math.random() * 20);

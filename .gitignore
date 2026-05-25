@@ -1,6 +1,6 @@
 node_modules
 *.streamDeckPlugin
 preview/render.js
-io.dmetr.claude-companion.sdPlugin/bin
-io.dmetr.claude-companion.sdPlugin/logs
+io.dmetr.code-companion.sdPlugin/bin
+io.dmetr.code-companion.sdPlugin/logs
 .DS_Store

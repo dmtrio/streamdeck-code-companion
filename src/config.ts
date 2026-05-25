@@ -1,7 +1,7 @@
 /**
  * Bridge configuration, loaded once at boot from an optional JSON file:
  *
- *   ~/.config/streamdeck-claude/bridge.json
+ *   ~/.config/streamdeck-code-companion/bridge.json
  *   { "host": "127.0.0.1", "port": 8765, "token": "optional-shared-secret" }
  *
  * Defaults bind to loopback, which is correct for local sessions and for SSH
@@ -25,7 +25,7 @@ export type BridgeConfig = {
 const DEFAULTS: BridgeConfig = { host: "127.0.0.1", port: 8765 };
 
 export function configPath(): string {
-	return join(homedir(), ".config", "streamdeck-claude", "bridge.json");
+	return join(homedir(), ".config", "streamdeck-code-companion", "bridge.json");
 }
 
 export function loadConfig(): BridgeConfig {
