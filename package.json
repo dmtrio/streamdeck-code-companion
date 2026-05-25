@@ -1,20 +1,22 @@
 {
-	"name": "streamdeck-claude-companion",
+	"name": "streamdeck-code-companion",
 	"version": "0.1.0",
-	"description": "Stream Deck keys that show the live state (busy / question / idle) of named Claude Code sessions, local and remote.",
+	"description": "Stream Deck keys that show the live state (busy / question / idle) of named coding-agent sessions, local and remote.",
 	"author": "dmetr.io",
 	"license": "MIT",
 	"type": "module",
 	"scripts": {
 		"build": "rollup -c",
-		"watch": "rollup -c -w --watch.onEnd=\"streamdeck restart io.dmetr.claude-companion\"",
+		"watch": "rollup -c -w --watch.onEnd=\"streamdeck restart io.dmetr.code-companion\"",
 		"preview": "rollup -c rollup.preview.mjs && open preview/index.html",
-		"validate": "streamdeck validate io.dmetr.claude-companion.sdPlugin",
-		"link": "streamdeck link io.dmetr.claude-companion.sdPlugin",
-		"pack": "streamdeck pack io.dmetr.claude-companion.sdPlugin"
+		"gen:icons": "node scripts/gen-icons.mjs",
+		"validate": "streamdeck validate io.dmetr.code-companion.sdPlugin",
+		"link": "streamdeck link io.dmetr.code-companion.sdPlugin",
+		"pack": "find io.dmetr.code-companion.sdPlugin -name .DS_Store -delete && streamdeck pack io.dmetr.code-companion.sdPlugin"
 	},
 	"devDependencies": {
 		"@elgato/cli": "^1.7.4",
+		"@resvg/resvg-js": "^2.6.2",
 		"@rollup/plugin-commonjs": "^29.0.2",
 		"@rollup/plugin-node-resolve": "^15.2.2",
 		"@rollup/plugin-terser": "^1.0.0",
