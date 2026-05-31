@@ -38,18 +38,26 @@ export const BUILTIN: Record<StateKey, { value: string; label: string }[]> = {
 		{ value: "dot", label: "Dot" },
 		{ value: "robot", label: "Robot outline" }
 	],
-	idle: [{ value: "face", label: "Robot face" }],
+	idle: [
+		{ value: "face", label: "Robot face" },
+		{ value: "slot", label: "Slot machine (still)" }
+	],
 	busy: [
 		{ value: "scope", label: "Oscilloscope" },
 		{ value: "rain", label: "Matrix rain" },
-		{ value: "code", label: "Code keywords" }
+		{ value: "code", label: "Code keywords" },
+		{ value: "slot", label: "Slot machine" }
 	],
 	attention: [
 		{ value: "static", label: "Static" },
 		{ value: "pulse", label: "Pulse (color toggle)" },
-		{ value: "wiggle", label: "Wiggle (occasional)" }
+		{ value: "wiggle", label: "Wiggle (occasional)" },
+		{ value: "slot", label: "Slot machine (???)" }
 	],
-	error: [{ value: "smoke", label: "Smoke" }],
+	error: [
+		{ value: "smoke", label: "Smoke" },
+		{ value: "slot", label: "Slot machine (XXX)" }
+	],
 	sleep: [{ value: "zzz", label: "Zzz" }]
 };
 

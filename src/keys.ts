@@ -21,10 +21,14 @@ import {
 	busyCodeFrame,
 	busyFrame,
 	busyRainFrame,
+	busySlotFrame,
 	errorFrame,
+	errorSlotFrame,
+	idleSlotFrame,
 	idleSvg,
 	neutralSvg,
 	questionPulseFrame,
+	questionSlotFrame,
 	questionSvg,
 	questionWiggleFrame,
 	randomCodeToken,
@@ -158,6 +162,15 @@ function wiggleParams(name: string, elapsed: number): { deg: number; scale: numb
 	return { deg: 20 * Math.sin(prog * Math.PI * 2 * 3), scale: 1 + 0.25 * Math.sin(prog * Math.PI) };
 }
 
+// Slot settle (attention/error): a one-shot transition out of the busy spin. The phase
+// rises 0→1 over SLOT_SETTLE_MS and then clamps, so the reels coast to a stop on the
+// result and hold it (the dedup in paintTick means the held frame costs no repaints).
+// Because elapsed resets on each setState, it replays only when the state is re-entered.
+const SLOT_SETTLE_MS = 1800;
+const slotSettlePhase = (elapsed: number): number => Math.min(1, elapsed / SLOT_SETTLE_MS);
+// ms since the reels finished landing — drives the fade-others/blink-result flourish.
+const slotHeldMs = (elapsed: number): number => Math.max(0, elapsed - SLOT_SETTLE_MS);
+
 // --- per-key image resolution ---------------------------------------------
 
 /** The image a key should show right now, given the name's state and elapsed time. */
@@ -181,7 +194,7 @@ function imageFor(name: string, id: string, state: SessionState, elapsed: number
 		builtin = () => sleepFrame(name, Math.floor(sleepElapsed / 200) % SLEEP_FRAME_COUNT);
 	} else if (state === "idle") {
 		style = st.idle;
-		builtin = () => idleSvg(name, idleBlinkClosed(name, elapsed));
+		builtin = () => (st.idle === "slot" ? idleSlotFrame(name) : idleSvg(name, idleBlinkClosed(name, elapsed)));
 	} else if (state === "busy") {
 		style = st.busy;
 		builtin = () => {
@@ -190,12 +203,15 @@ function imageFor(name: string, id: string, state: SessionState, elapsed: number
 				return busyCodeFrame(name, c.word, c.color);
 			}
 			const f = Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT;
-			return st.busy === "rain" ? busyRainFrame(name, f) : busyFrame(name, f);
+			if (st.busy === "rain") return busyRainFrame(name, f);
+			if (st.busy === "slot") return busySlotFrame(name, f);
+			return busyFrame(name, f);
 		};
 	} else if (state === "question") {
 		style = st.attention;
 		builtin = () => {
 			if (st.attention === "static") return questionSvg(name);
+			if (st.attention === "slot") return questionSlotFrame(name, slotSettlePhase(elapsed), slotHeldMs(elapsed));
 			if (st.attention === "wiggle") {
 				const w = wiggleParams(name, elapsed);
 				return questionWiggleFrame(name, w.deg, w.scale);
@@ -204,7 +220,10 @@ function imageFor(name: string, id: string, state: SessionState, elapsed: number
 		};
 	} else {
 		style = st.error;
-		builtin = () => errorFrame(name, Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT);
+		builtin = () =>
+			st.error === "slot"
+				? errorSlotFrame(name, slotSettlePhase(elapsed), slotHeldMs(elapsed))
+				: errorFrame(name, Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT);
 	}
 
 	if (isCustom(style)) {

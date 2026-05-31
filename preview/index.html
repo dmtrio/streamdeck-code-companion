@@ -52,12 +52,16 @@
 				<option value="busy">busy (oscilloscope)</option>
 				<option value="rain">busy (matrix rain)</option>
 				<option value="code">busy (code keywords)</option>
+				<option value="slot">busy (slot machine)</option>
+				<option value="islot">idle (slot machine, still)</option>
 				<option value="idle">idle (blink)</option>
 				<option value="sleep">sleep</option>
 				<option value="question">question (static)</option>
 				<option value="qpulse">question (pulse)</option>
 				<option value="qwiggle">question (wiggle)</option>
+				<option value="qslot">question (slot machine, ???)</option>
 				<option value="error">error (smoke)</option>
+				<option value="eslot">error (slot machine, XXX)</option>
 				<option value="neutral">disconnected (dot)</option>
 				<option value="robot-outline">disconnected (robot outline)</option>
 				<option value="unconfigured">unconfigured</option>
@@ -105,13 +109,21 @@
 			var wiggleScale = 1;
 			var codeWord = "const";
 			var codeColor = "#569cd6";
-			var FRAMEY = { busy: 1, rain: 1, error: 1, sleep: 1 }; // frame-index-driven states
+			var slotP = 0;
+			var slotHeld = 0;
+			var SLOT_SETTLE_MS = 1800; // keep in sync with keys.ts
+			var SLOT_DEMO_HOLD_MS = 1500; // preview only: pause on the result before replaying
+			var FRAMEY = { busy: 1, rain: 1, slot: 1, error: 1, sleep: 1 }; // frame-index-driven states
 
 			function svgFor(state, label) {
 				switch (state) {
 					case "busy": return Render.busyFrame(label, frame);
 					case "rain": return Render.busyRainFrame(label, frame);
 					case "code": return Render.busyCodeFrame(label, codeWord, codeColor);
+					case "slot": return Render.busySlotFrame(label, frame);
+					case "islot": return Render.idleSlotFrame(label);
+					case "qslot": return Render.questionSlotFrame(label, slotP, slotHeld);
+					case "eslot": return Render.errorSlotFrame(label, slotP, slotHeld);
 					case "idle": return Render.idleSvg(label, idleClosed);
 					case "sleep": return Render.sleepFrame(label, frame);
 					case "question": return Render.questionSvg(label);
@@ -156,6 +168,17 @@
 						if (bt === next) { idleClosed = true; paint(); }
 						else if (bt === next + 1) { idleClosed = false; paint(); next = bt + 20 + Math.floor(Math.random() * 20); }
 					}, 150);
+				} else if (v === "qslot" || v === "eslot") {
+					// On the deck this plays once on entering the state, then holds. The preview
+					// loops settle→hold→replay so you can watch the coast-to-stop repeatedly.
+					var slotStart = Date.now();
+					var cycle = SLOT_SETTLE_MS + SLOT_DEMO_HOLD_MS;
+					timer = setInterval(function () {
+						var into = (Date.now() - slotStart) % cycle;
+						slotP = Math.min(1, into / SLOT_SETTLE_MS);
+						slotHeld = Math.max(0, into - SLOT_SETTLE_MS);
+						paint();
+					}, 1000 / fps);
 				} else if (v === "qpulse") {
 					timer = setInterval(function () { pulseOn = !pulseOn; paint(); }, 850);
 				} else if (v === "qwiggle") {

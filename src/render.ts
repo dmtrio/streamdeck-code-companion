@@ -82,6 +82,36 @@ function robotChassis(screenBg: string): string {
 	);
 }
 
+/** A rounded-rect as an SVG path (so two can be combined into one even-odd shape). */
+function roundRectPath(x: number, y: number, w: number, h: number, r: number): string {
+	return `M${x + r} ${y} H${x + w - r} A${r} ${r} 0 0 1 ${x + w} ${y + r} V${y + h - r} `
+		+ `A${r} ${r} 0 0 1 ${x + w - r} ${y + h} H${x + r} A${r} ${r} 0 0 1 ${x} ${y + h - r} `
+		+ `V${y + r} A${r} ${r} 0 0 1 ${x + r} ${y} Z`;
+}
+
+/** Inset (px) by which screen content is clipped *inside* the screen outline. */
+const SCREEN_INSET = 3;
+
+/**
+ * The robot face/bezel re-drawn *on top* of screen content. Stream Deck's rasterizer
+ * ignores `clip-path`, so reels that scroll past the screen edge are masked here by
+ * overpainting: an inner ring of `screenBg` clips content a few px inside the outline
+ * (so no symbol sliver ever touches it), the metal head reclaims everything outside the
+ * screen, then the screen + head outlines are restored on top.
+ */
+function robotScreenBezel(screenBg: string): string {
+	const outline = "#1f2937";
+	const i = SCREEN_INSET;
+	return (
+		// screenBg ring: hide partial symbols in the margin just inside the outline
+		`<path d="${roundRectPath(SCR.x, SCR.y, SCR.w, SCR.h, 8)} ${roundRectPath(SCR.x + i, SCR.y + i, SCR.w - 2 * i, SCR.h - 2 * i, 6)}" fill-rule="evenodd" fill="${screenBg}"/>`
+		// metal head with the screen knocked out: reclaim everything outside the screen
+		+ `<path d="${roundRectPath(28, 30, 88, 70, 16)} ${roundRectPath(SCR.x, SCR.y, SCR.w, SCR.h, 8)}" fill-rule="evenodd" fill="url(#rb-metal)"/>`
+		+ `<rect x="${SCR.x}" y="${SCR.y}" width="${SCR.w}" height="${SCR.h}" rx="8" fill="none" stroke="#0b3a47" stroke-width="2"/>`
+		+ `<rect x="28" y="30" width="88" height="70" rx="16" fill="none" stroke="${outline}" stroke-width="3"/>`
+	);
+}
+
 /** Idle screen: two cyan eyes (open rings, or closed lines mid-blink) and a slight smile. */
 function faceIdle(closed: boolean): string {
 	const cyan = "#67e8f9";
@@ -192,6 +222,242 @@ export function busyCodeFrame(label: string, word: string, color: string): strin
 		+ `font-family="ui-monospace,Menlo,Consolas,monospace" font-size="${size}" font-weight="700" fill="${color}">${esc(word)}</text>`
 		+ `</g>`;
 	return frame("#0b1220", robotChassis("#0a0e14") + inner, label, "#cbd5e1");
+}
+
+/** Symbols on each slot reel, drawn as small SVG glyphs centered at (cx, cy), spanning `s`. */
+function slotSymbol(type: string, cx: number, cy: number, s: number): string {
+	const r = s / 2;
+	switch (type) {
+		case "seven":
+			return `<text x="${cx}" y="${(cy + r * 0.8).toFixed(1)}" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="${s.toFixed(1)}" font-weight="800" fill="#f87171">7</text>`;
+		case "cherry":
+			return `<path d="M${cx} ${(cy - r).toFixed(1)} Q${(cx + r * 0.2).toFixed(1)} ${cy.toFixed(1)} ${(cx + r * 0.5).toFixed(1)} ${(cy + r * 0.4).toFixed(1)}" fill="none" stroke="#16a34a" stroke-width="1.5"/>`
+				+ `<circle cx="${(cx - r * 0.35).toFixed(1)}" cy="${(cy + r * 0.45).toFixed(1)}" r="${(r * 0.45).toFixed(1)}" fill="#ef4444"/>`
+				+ `<circle cx="${(cx + r * 0.5).toFixed(1)}" cy="${(cy + r * 0.5).toFixed(1)}" r="${(r * 0.45).toFixed(1)}" fill="#dc2626"/>`;
+		case "bar": {
+			// Narrower than the symbol box so the solid bar (plus its stroke) stays clear
+			// of the adjacent reel; pointed symbols can run full-width, this one can't.
+			const bw = r * 0.66;
+			return `<rect x="${(cx - bw).toFixed(1)}" y="${(cy - r * 0.45).toFixed(1)}" width="${(bw * 2).toFixed(1)}" height="${(r * 0.9).toFixed(1)}" rx="2" fill="#fbbf24" stroke="#92400e" stroke-width="1.2"/>`;
+		}
+		case "star": {
+			let pts = "";
+			for (let i = 0; i < 10; i++) {
+				const a = -Math.PI / 2 + (i * Math.PI) / 5;
+				const rad = i % 2 === 0 ? r : r * 0.45;
+				pts += `${(cx + Math.cos(a) * rad).toFixed(1)},${(cy + Math.sin(a) * rad).toFixed(1)} `;
+			}
+			return `<polygon points="${pts.trim()}" fill="#fde047"/>`;
+		}
+		case "diamond":
+			return `<polygon points="${cx},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${cy} ${cx},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${cy}" fill="#38bdf8"/>`;
+		case "bell":
+			return `<path d="M${cx} ${(cy - r).toFixed(1)} Q${(cx + r).toFixed(1)} ${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)} ${(cy + r * 0.45).toFixed(1)} L${(cx - r).toFixed(1)} ${(cy + r * 0.45).toFixed(1)} Q${(cx - r).toFixed(1)} ${(cy - r).toFixed(1)} ${cx} ${(cy - r).toFixed(1)} Z" fill="#facc15" stroke="#a16207" stroke-width="1"/>`
+				+ `<circle cx="${cx}" cy="${(cy + r * 0.62).toFixed(1)}" r="${(r * 0.2).toFixed(1)}" fill="#a16207"/>`;
+		case "qmark":
+			return `<text x="${cx}" y="${(cy + r * 0.72).toFixed(1)}" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" font-size="${s.toFixed(1)}" font-weight="800" fill="#fbbf24">?</text>`;
+		case "cross": {
+			// Tall, narrow X: arms reach wide enough to read but stay clear of neighbours
+			// three-across, while gaining height so the glyph feels big on the payline.
+			const ax = r * 0.62;
+			const ay = r * 0.92;
+			const sw = Math.max(3.5, s * 0.16);
+			return `<line x1="${(cx - ax).toFixed(1)}" y1="${(cy - ay).toFixed(1)}" x2="${(cx + ax).toFixed(1)}" y2="${(cy + ay).toFixed(1)}" stroke="#f87171" stroke-width="${sw.toFixed(1)}" stroke-linecap="round"/>`
+				+ `<line x1="${(cx + ax).toFixed(1)}" y1="${(cy - ay).toFixed(1)}" x2="${(cx - ax).toFixed(1)}" y2="${(cy + ay).toFixed(1)}" stroke="#f87171" stroke-width="${sw.toFixed(1)}" stroke-linecap="round"/>`;
+		}
+		default:
+			return "";
+	}
+}
+
+/** The strip of symbols repeated up each slot reel. */
+const SLOT_SYMBOLS = ["seven", "cherry", "bar", "star", "diamond", "bell"] as const;
+
+/**
+ * One frame of the slot-machine busy state: three reels side by side (3x1) spinning
+ * symbols vertically at staggered speeds. Each reel scrolls an integer number of full
+ * symbol cycles per loop, so the loop is seamless; reel strips are rotated so the three
+ * never look identical. Shares {@link slotScreen} with the settle/idle slot variants.
+ */
+export function busySlotFrame(label: string, frameIndex: number): string {
+	const t = (frameIndex % BUSY_FRAME_COUNT) / BUSY_FRAME_COUNT;
+	const speeds = [3, 4, 5]; // full cycles per loop (integers keep it seamless)
+	const cycle = SLOT_SYMBOLS.length * SLOT_PITCH;
+	const offsets: number[] = [];
+	const strips: string[][] = [];
+	for (let ri = 0; ri < SLOT_GEO.reels; ri++) {
+		offsets.push(t * speeds[ri] * cycle);
+		const o = (ri * 2) % SLOT_SYMBOLS.length;
+		strips.push([...SLOT_SYMBOLS.slice(o), ...SLOT_SYMBOLS.slice(0, o)]);
+	}
+	const screen = slotScreen(offsets, strips);
+	return frame("#0b1220", robotChassis("#06222b") + screen + robotScreenBezel("#06222b"), label, "#cbd5e1");
+}
+
+// --- slot variants: settle (attention/error) and a static rest (idle) -------
+// These share one reel painter, `slotScreen`, which positions an infinite symbol
+// strip by a scroll offset (in px) per reel: strip position `k` sits at screen
+// `payY + (k*pitch - offset)`. When `offset` is a whole multiple of the strip's
+// cycle height, strip index 0 lands exactly on the centre line — which is how the
+// settle animation guarantees the three reels stop on the chosen result symbol.
+
+const SLOT_PITCH = 24; // vertical spacing between symbol centers
+// Symbols magnify toward the centre line so the result reads clearly on a 72px key:
+// big on the payline row, tapering to SLOT_SIZE_EDGE a full row off-centre. The settle
+// result (the narrow !/X) gets an even larger centre — it can't collide three-across.
+const SLOT_SIZE_CENTER = 22;
+const SLOT_SIZE_EDGE = 15;
+const SLOT_SIZE_RESULT = 34;
+
+/** Reel geometry shared by every slot frame (mirrors {@link busySlotFrame}). */
+const SLOT_GEO = (() => {
+	const reels = 3;
+	const gap = 3;
+	const inset = 3;
+	const areaX = SCR.x + inset;
+	const areaW = SCR.w - inset * 2;
+	const reelW = (areaW - gap * (reels - 1)) / reels;
+	const top = SCR.y + 2;
+	const bottom = SCR.y + SCR.h - 2;
+	return { reels, gap, areaX, areaW, reelW, top, bottom, payY: (top + bottom) / 2 } as const;
+})();
+
+/**
+ * Per-symbol opacity for the post-settle flourish: `result` is applied to the symbol
+ * resting on the centre line (blinks, then holds), `other` to the rest (faded back).
+ */
+type SlotEmphasis = { result: number; other: number };
+
+/** Paint three reels at the given per-reel scroll offsets + symbol strips. */
+function slotScreen(
+	offsets: number[],
+	strips: readonly string[][],
+	emphasis?: SlotEmphasis,
+	centerSize: number = SLOT_SIZE_CENTER
+): string {
+	const { reels, gap, areaX, reelW, top, bottom, payY } = SLOT_GEO;
+	const maxHalf = centerSize / 2; // widest a symbol can be (on the centre line)
+	let body = "";
+	for (let ri = 0; ri < reels; ri++) {
+		const rx = areaX + ri * (reelW + gap);
+		const cx = rx + reelW / 2;
+		body += `<rect x="${rx.toFixed(1)}" y="${top}" width="${reelW.toFixed(1)}" height="${(bottom - top).toFixed(1)}" rx="3" fill="#02141a"/>`;
+		const strip = strips[ri];
+		const N = strip.length;
+		const O = offsets[ri];
+		// Draw any symbol with a sliver inside the screen rect (so partials show at the
+		// edges); the bezel overpaint clips the overflow. Bound to the screen — not the
+		// reel window — so symbols never spill past the head onto the shoulders.
+		const vTop = SCR.y - maxHalf;
+		const vBot = SCR.y + SCR.h + maxHalf;
+		const kMin = Math.floor((O + vTop - payY) / SLOT_PITCH) - 1;
+		const kMax = Math.ceil((O + vBot - payY) / SLOT_PITCH) + 1;
+		for (let k = kMin; k <= kMax; k++) {
+			const cy = payY + (k * SLOT_PITCH - O);
+			// Magnify toward the centre line: full size on the payline, SLOT_SIZE_EDGE a row away.
+			const taper = Math.min(1, Math.abs(cy - payY) / SLOT_PITCH);
+			const symSize = centerSize + (SLOT_SIZE_EDGE - centerSize) * taper;
+			if (cy + symSize / 2 < SCR.y || cy - symSize / 2 > SCR.y + SCR.h) continue;
+			const sym = slotSymbol(strip[((k % N) + N) % N], cx, cy, symSize);
+			const op = emphasis ? (Math.abs(cy - payY) < SLOT_PITCH / 2 ? emphasis.result : emphasis.other) : 1;
+			body += op < 1 ? `<g opacity="${op.toFixed(2)}">${sym}</g>` : sym;
+		}
+	}
+	return `<g clip-path="url(#rb-screen)">${body}</g>`;
+}
+
+/** Ease-out: full speed at the start, decelerating to a dead stop at the end. */
+function decelerate(x: number): number {
+	if (x <= 0) return 0;
+	if (x >= 1) return 1;
+	const t = 1 - x;
+	return 1 - t * t * t;
+}
+
+// Decorative symbols that whir past while a reel slows (the result symbol is index 0).
+const SLOT_FILLERS = ["cherry", "bar", "star", "diamond", "bell", "seven"] as const;
+// Per-reel coast distance (full strip cycles) and the progress at which each reel stops.
+// Staggered so reels settle left-to-right; reel 3 uses the whole settle window.
+const SLOT_SPINS = [4, 5, 6] as const;
+const SLOT_STOPS = [0.45, 0.7, 1.0] as const;
+
+// Post-settle flourish, driven by ms since all three reels are home: the off-payline
+// symbols fade back over FADE_MS to SLOT_DIM, while the aligned result blinks (toggling
+// every BLINK_HALF) through BLINK_WINDOW, then holds full — a static, deduped end frame.
+const SLOT_GROW_MS = 220; // after the reels stop, the result swells to SLOT_SIZE_RESULT over this
+const SLOT_FADE_MS = 240;
+const SLOT_DIM = 0.08;
+const SLOT_BLINK_HALF = 180;
+const SLOT_BLINK_WINDOW = 720;
+const SLOT_BLINK_LOW = 0.25;
+
+/** Opacities for the aligned result vs the other symbols, `heldMs` after the reels stop. */
+function slotEmphasis(heldMs: number): SlotEmphasis | undefined {
+	if (heldMs <= 0) return undefined; // still spinning — no emphasis
+	const other = heldMs >= SLOT_FADE_MS ? SLOT_DIM : 1 - (1 - SLOT_DIM) * (heldMs / SLOT_FADE_MS);
+	const result = heldMs < SLOT_BLINK_WINDOW && Math.floor(heldMs / SLOT_BLINK_HALF) % 2 === 1 ? SLOT_BLINK_LOW : 1;
+	return { result, other };
+}
+
+/** A reel's symbol strip with `result` resting on the payline and rotated fillers above. */
+function settleStrip(result: string, ri: number): string[] {
+	const off = ri % SLOT_FILLERS.length;
+	return [result, ...SLOT_FILLERS.slice(off), ...SLOT_FILLERS.slice(0, off)];
+}
+
+/**
+ * One frame of a slot **coasting to a stop** on three of the same `result` symbol —
+ * a one-shot transition out of the (already-spinning) busy state, not a fresh spin.
+ * `p` is the settle progress in [0,1]: each reel decelerates from full speed to its
+ * staggered stop, landing the result on the centre line. The caller clamps `p` at 1 once
+ * the reels are home, so the machine then holds the result (no re-spin). `heldMs` is the
+ * time since the reels stopped, driving the fade-others/blink-result flourish.
+ */
+function slotSettleFrame(
+	label: string,
+	result: string,
+	screenBg: string,
+	labelFill: string,
+	p: number,
+	heldMs: number
+): string {
+	const offsets: number[] = [];
+	const strips: string[][] = [];
+	for (let ri = 0; ri < SLOT_GEO.reels; ri++) {
+		const strip = settleStrip(result, ri);
+		const cycle = strip.length * SLOT_PITCH;
+		const e = decelerate(Math.min(1, p / SLOT_STOPS[ri]));
+		// Coast from a mid-strip position (so frame 0 reads as motion, not a flash of the
+		// result) to exactly `spins` whole cycles, where strip index 0 (the result) is home.
+		offsets.push(e * SLOT_SPINS[ri] * cycle + (1 - e) * (cycle / 2));
+		strips.push(strip);
+	}
+	// While spinning the reels match the busy slot's size; once stopped, the result swells.
+	const grow = Math.min(1, heldMs / SLOT_GROW_MS);
+	const centerSize = SLOT_SIZE_CENTER + (SLOT_SIZE_RESULT - SLOT_SIZE_CENTER) * grow;
+	const screen = slotScreen(offsets, strips, slotEmphasis(heldMs), centerSize);
+	return frame("#0b1220", robotChassis(screenBg) + screen + robotScreenBezel(screenBg), label, labelFill);
+}
+
+/** Attention slot: reels spin up and land on "? ? ?" (amber, on an amber-tinted screen). */
+export function questionSlotFrame(label: string, p: number, heldMs = 0): string {
+	return slotSettleFrame(label, "qmark", "#241a06", "#fde68a", p, heldMs);
+}
+
+/** Error slot: reels spin up and land on "X X X" (red, on a red-tinted screen). */
+export function errorSlotFrame(label: string, p: number, heldMs = 0): string {
+	return slotSettleFrame(label, "cross", "#2a0b0b", "#fca5a5", p, heldMs);
+}
+
+/** Idle slot: a still machine resting on a mixed (non-winning) combo. */
+export function idleSlotFrame(label: string): string {
+	const strips = [
+		["seven", "cherry", "bar", "star", "diamond", "bell"],
+		["cherry", "bar", "star", "diamond", "bell", "seven"],
+		["bar", "star", "diamond", "bell", "seven", "cherry"]
+	];
+	const screen = slotScreen([0, 0, 0], strips);
+	return frame("#0b1220", robotChassis("#06222b") + screen + robotScreenBezel("#06222b"), label, "#cbd5e1");
 }
 
 /** Needs your input — robot with a bold amber "?" (base / static). */
