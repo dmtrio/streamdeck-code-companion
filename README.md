@@ -69,6 +69,27 @@ lights the key named `frontend` too.
 Tip: set `CLAUDE_BUTTON` automatically per project with `direnv` (`.envrc`:
 `export CLAUDE_BUTTON=frontend`) or a shell alias, so you never have to remember it.
 
+## Auto-assign keys (pool)
+
+Don't want to pre-name a key per project? Tick **Auto-assign** in a key's settings
+(the Session name field greys out). Auto-assign keys form a shared **pool**: the
+first session that connects with no matching key claims the first pool key, the
+next session claims the next, and so on (filled top-left → bottom-right). The key
+adopts that session's name automatically and behaves like any named key from then
+on — same states, animations, and press-to-focus.
+
+- **Pool full?** The longest-idle *finished* slot is reused (oldest `offline`, then
+  `sleep`, then `idle`). A slot that's Busy, awaiting a prompt, or in Error is never
+  taken; if all slots are active the new session waits and claims one as soon as any
+  frees up (it appears on its next activity).
+- **A reused (evicted) session that becomes active again** simply claims a free slot
+  on its next event — possibly a different physical key.
+- Mix freely: pre-name the keys you care about, and leave a few on Auto-assign to
+  catch everything else.
+
+You can still set `CLAUDE_BUTTON` (or rely on the cwd-basename fallback) — that name
+is just what the claimed pool key displays.
+
 ## Press to focus
 
 Pressing a key brings the session's app forward (focus-first — answering blind is

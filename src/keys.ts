@@ -27,6 +27,7 @@ import {
 	idleSlotFrame,
 	idleSvg,
 	neutralSvg,
+	poolWaitingSvg,
 	questionPulseFrame,
 	questionSlotFrame,
 	questionSvg,
@@ -394,6 +395,124 @@ export function setState(name: string, state: SessionState): boolean {
 /** Names currently watched by at least one key (for /health and logging). */
 export function watchedNames(): string[] {
 	return [...actionsByName.keys()];
+}
+
+// --- auto-assign pool ------------------------------------------------------
+// A pool key has no preset name. When a session fires an event that no named key
+// (and no already-claimed pool key) watches, the bridge calls claimPool() to bind
+// the next free pool key to that session's name — at which point it becomes an
+// ordinary watcher via attach() and the normal paint pipeline takes over.
+//
+// "Next free" is spatial: pool keys are ordered top-left -> bottom-right so a fresh
+// session lands on a predictable slot. When every pool key is claimed, the least
+// recently active *inactive* slot (offline, then sleep, then idle — oldest first)
+// is evicted. A slot that is busy / awaiting a prompt / in error is never stolen;
+// if only those remain the claim fails and the event is dropped (it will claim a
+// slot on its next event, once one frees up). An evicted session simply re-claims
+// a (possibly different) slot the next time it's active.
+
+type PoolEntry = { action: KeyAction; opts: KeyOptions; col: number; row: number };
+
+const poolById = new Map<string, PoolEntry>();
+const poolNameById = new Map<string, string>(); // claimed pool key id -> session name
+const poolIdByName = new Map<string, string>(); // session name -> claimed pool key id
+
+/** Register (or update) a key as an auto-assign pool slot. */
+export function registerPool(action: KeyAction, opts: KeyOptions, col: number, row: number): void {
+	const id = action.id;
+	poolById.set(id, { action, opts, col, row });
+
+	const claimedName = poolNameById.get(id);
+	if (claimedName) {
+		// Settings changed while this slot holds a live session: refresh its styles
+		// in place (re-attach under the same name) without dropping the binding.
+		attach(action, claimedName, opts);
+		return;
+	}
+
+	// Unclaimed: drop any stale name binding and show the waiting placeholder.
+	if (nameById.has(id)) detach(id);
+	const img = toImage(poolWaitingSvg());
+	lastImgById.set(id, img);
+	void action.setImage(img);
+	log.debug(`registered pool key ${id} at (${col},${row}); pool size ${poolById.size}`);
+}
+
+/** Remove a key from the pool (key disappeared, or auto-assign toggled off). */
+export function unregisterPool(id: string): void {
+	const name = poolNameById.get(id);
+	if (name) {
+		detach(id); // release the session binding it currently holds
+		poolNameById.delete(id);
+		poolIdByName.delete(name);
+	}
+	poolById.delete(id);
+}
+
+/** Inactive states are evictable; oldest (least-recently-active) first within a tier. */
+const EVICT_TIERS: SessionState[] = ["offline", "sleep", "idle"];
+
+/** Pick a free pool key, or evict the best inactive one. Returns its id, or null. */
+function pickPoolSlot(): string | null {
+	const free: PoolEntry[] = [];
+	for (const [id, e] of poolById) if (!poolNameById.has(id)) free.push(e);
+	if (free.length) {
+		free.sort((a, b) => a.row - b.row || a.col - b.col);
+		return idOf(free[0]);
+	}
+	// All claimed — evict by tier, then by oldest activity (startedAtByName).
+	for (const tier of EVICT_TIERS) {
+		let bestId: string | null = null;
+		let bestAt = Infinity;
+		for (const [id, name] of poolNameById) {
+			if ((stateByName.get(name) ?? "offline") !== tier) continue;
+			const at = startedAtByName.get(name) ?? 0;
+			if (at < bestAt) {
+				bestAt = at;
+				bestId = id;
+			}
+		}
+		if (bestId) {
+			const victim = poolNameById.get(bestId)!;
+			poolNameById.delete(bestId);
+			poolIdByName.delete(victim);
+			log.info(`pool full — evicting "${victim}" (${tier}) to make room`);
+			return bestId;
+		}
+	}
+	return null; // every slot is busy/question/error — leave them be
+}
+
+function idOf(entry: PoolEntry): string {
+	return entry.action.id;
+}
+
+/**
+ * Bind the next available pool key to `name`. Returns true if a slot was claimed
+ * (caller should then setState), false if the pool is empty or fully occupied by
+ * active sessions. A no-op (returns true) if `name` already holds a pool slot.
+ */
+export function claimPool(name: string): boolean {
+	const trimmed = name.trim();
+	if (!trimmed) return false;
+	if (poolIdByName.has(trimmed)) return true; // already claimed (shouldn't normally reach here)
+
+	const id = pickPoolSlot();
+	if (!id) return false;
+	const entry = poolById.get(id)!;
+	// attach() detaches any previous name on this key (the evicted victim) for us.
+	attach(entry.action, trimmed, entry.opts);
+	poolNameById.set(id, trimmed);
+	poolIdByName.set(trimmed, id);
+	log.debug(`claimed pool key ${id} -> "${trimmed}"`);
+	return true;
+}
+
+/** Snapshot of pool assignments (for /health). */
+export function poolStatus(): { size: number; claimed: Record<string, string> } {
+	const claimed: Record<string, string> = {};
+	for (const [id, name] of poolNameById) claimed[id] = name;
+	return { size: poolById.size, claimed };
 }
 
 // --- host-app registry (for click-to-focus) -------------------------------

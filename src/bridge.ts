@@ -20,7 +20,7 @@ import { basename } from "node:path";
 import streamDeck from "@elgato/streamdeck";
 
 import { loadConfig } from "./config";
-import { hostApps, setHostApp, type SessionState, setState, watchedNames } from "./keys";
+import { claimPool, hostApps, poolStatus, setHostApp, type SessionState, setState, watchedNames } from "./keys";
 
 const log = streamDeck.logger.createScope("bridge");
 
@@ -165,11 +165,17 @@ function handleEvent(req: IncomingMessage, body: string): void {
 		return;
 	}
 
-	const painted = setState(button, state);
+	let painted = setState(button, state);
+	if (!painted && state !== "offline" && claimPool(button)) {
+		// No named key (and no already-claimed pool key) watches this session, but a
+		// free/evictable pool slot took it — repaint now that it's bound. We don't
+		// claim a slot just to show an already-ended session (state === "offline").
+		painted = setState(button, state);
+	}
 	if (painted) {
 		log.debug(`${event} -> "${button}" = ${state}`);
 	} else {
-		log.info(`event ${event} for "${button}" -> ${state}, but no key watches "${button}"; ignored`);
+		log.info(`event ${event} for "${button}" -> ${state}, but no key watches "${button}" and no pool slot free; ignored`);
 	}
 }
 
@@ -181,7 +187,7 @@ export function startBridge(): void {
 
 		if (req.method === "GET" && path === "/health") {
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify({ ok: true, watching: watchedNames(), hostApps: hostApps() }));
+			res.end(JSON.stringify({ ok: true, watching: watchedNames(), hostApps: hostApps(), pool: poolStatus() }));
 			return;
 		}
 

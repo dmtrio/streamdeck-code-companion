@@ -13,15 +13,43 @@
 		CLAUDE_BUTTON you launch Claude with (e.g. `CLAUDE_BUTTON=frontend claude`),
 		or the basename of the session's working directory when CLAUDE_BUTTON is unset.
 	-->
+	<sdpi-item label="Auto-assign">
+		<sdpi-checkbox setting="pool" id="poolToggle" label="Claim next connecting session"></sdpi-checkbox>
+	</sdpi-item>
+	<sdpi-item>
+		<small style="opacity: 0.7;">
+			When ticked, this key ignores the name below and joins a shared <b>pool</b>: the next
+			session that connects with no matching key is assigned to it automatically (and the next
+			to the next free key). When the pool is full, the longest-idle finished slot is reused.
+		</small>
+	</sdpi-item>
+
 	<sdpi-item label="Session name">
-		<sdpi-textfield setting="name" placeholder="e.g. frontend" required></sdpi-textfield>
+		<sdpi-textfield setting="name" id="nameField" placeholder="e.g. frontend"></sdpi-textfield>
 	</sdpi-item>
 	<sdpi-item>
 		<small style="opacity: 0.7;">
 			Match the name passed at launch: <code>CLAUDE_BUTTON=frontend claude</code>.
 			Leave it equal to your project folder name to use the cwd fallback.
+			Ignored when Auto-assign is on.
 		</small>
 	</sdpi-item>
+
+	<script>
+		// Grey out / disable the name field while Auto-assign is on — a pool key is
+		// named at runtime by whichever session claims it, so a preset name is moot.
+		const poolToggle = document.getElementById("poolToggle");
+		const nameField = document.getElementById("nameField");
+		function syncPool() {
+			const on = poolToggle.value === true || poolToggle.value === "true" || poolToggle.checked === true;
+			nameField.disabled = on;
+			nameField.style.opacity = on ? "0.4" : "";
+		}
+		poolToggle.addEventListener("change", syncPool);
+		// Settings load asynchronously after the panel opens; re-sync a few times so the
+		// initial state reflects the persisted checkbox without a manual toggle.
+		[150, 500, 1200].forEach((ms) => setTimeout(syncPool, ms));
+	</script>
 
 	<sdpi-item label="Focus on press">
 		<sdpi-textfield setting="focusApp" placeholder="auto-detect"></sdpi-textfield>

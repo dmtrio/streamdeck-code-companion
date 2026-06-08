@@ -581,3 +581,11 @@ export function unconfiguredSvg(): string {
 	const inner = `<circle cx="${CX}" cy="${CY}" r="14" fill="none" stroke="#334155" stroke-width="6" stroke-dasharray="4 5"/>`;
 	return frame("#0b1220", inner, "set name", "#475569");
 }
+
+/** Shown on an unclaimed auto-assign (pool) key, waiting for the next session. */
+export function poolWaitingSvg(): string {
+	const c = "#475569";
+	const inner = `<circle cx="${CX}" cy="${CY}" r="14" fill="none" stroke="${c}" stroke-width="4" stroke-dasharray="3 6"/>`
+		+ `<circle cx="${CX}" cy="${CY}" r="3" fill="${c}"/>`;
+	return frame("#0b1220", inner, "auto", c);
+}

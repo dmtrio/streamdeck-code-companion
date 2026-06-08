@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 
-import streamDeck, { action, type DidReceiveSettingsEvent, type KeyDownEvent, type SendToPluginEvent, SingletonAction, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
+import streamDeck, { action, type DidReceiveSettingsEvent, type KeyAction, type KeyDownEvent, type SendToPluginEvent, SingletonAction, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
-import { attach, detach, getHostApp, type KeyOptions } from "../keys";
+import { attach, detach, getHostApp, type KeyOptions, registerPool, unregisterPool } from "../keys";
 import { DATASOURCE, ensureAnimationsDir, menuItems, refresh } from "../animations";
 
 /** Reveal a folder in the OS file manager (Finder / Explorer / xdg). */
@@ -27,6 +27,8 @@ function openFolder(dir: string): void {
 export type SessionSettings = {
 	/** The session name this key watches; matched against the hook's CLAUDE_BUTTON (or cwd basename). */
 	name?: string;
+	/** Auto-assign: ignore `name` and join the shared pool, claimed by the next connecting session. */
+	pool?: boolean;
 	/** Optional override for the app to focus on press; blank = use the auto-detected host app. */
 	focusApp?: string;
 	disconnectedStyle?: string;
@@ -66,17 +68,29 @@ function toOptions(s: SessionSettings): KeyOptions {
 @action({ UUID: "io.dmetr.code-companion.session" })
 export class ClaudeSession extends SingletonAction<SessionSettings> {
 	override onWillAppear(ev: WillAppearEvent<SessionSettings>): void {
-		const s = ev.payload.settings;
-		if (ev.action.isKey()) attach(ev.action, s.name ?? "", toOptions(s));
+		const coords = "coordinates" in ev.payload ? ev.payload.coordinates : undefined;
+		if (ev.action.isKey()) this.apply(ev.action, ev.payload.settings, coords);
 	}
 
 	override onDidReceiveSettings(ev: DidReceiveSettingsEvent<SessionSettings>): void {
-		const s = ev.payload.settings;
-		if (ev.action.isKey()) attach(ev.action, s.name ?? "", toOptions(s));
+		const coords = "coordinates" in ev.payload ? ev.payload.coordinates : undefined;
+		if (ev.action.isKey()) this.apply(ev.action, ev.payload.settings, coords);
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<SessionSettings>): void {
+		// A key may be either a named watcher or a pool slot; clear both bindings.
+		unregisterPool(ev.action.id);
 		detach(ev.action.id);
+	}
+
+	/** Bind a key as a pool slot when auto-assign is on, else as a named watcher. */
+	private apply(action: KeyAction, s: SessionSettings, coordinates?: { column: number; row: number }): void {
+		if (s.pool) {
+			registerPool(action, toOptions(s), coordinates?.column ?? 0, coordinates?.row ?? 0);
+		} else {
+			unregisterPool(action.id); // leave the pool if it was a slot before
+			attach(action, s.name ?? "", toOptions(s));
+		}
 	}
 
 	/**
