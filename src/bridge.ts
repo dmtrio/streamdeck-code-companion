@@ -133,6 +133,33 @@ function resolveButton(req: IncomingMessage, payload: HookPayload): string {
 	return "";
 }
 
+/** The session_id from the hook payload — a stable per-session UUID, or "" if absent. */
+function resolveSession(payload: HookPayload): string {
+	return typeof payload.session_id === "string" ? payload.session_id.trim() : "";
+}
+
+/**
+ * Route an event to a key and return the routing key it landed on (or null if dropped).
+ *
+ * Priority:
+ *  1. The session already holds a pool slot (keyed by session_id) — paint it.
+ *  2. A named key watches the display name — paint it (Tier 1: same-name sessions
+ *     mirror one named key; Tier 2 will instead claim a named key per session).
+ *  3. Otherwise claim a fresh pool slot for this session (skipped for "offline",
+ *     since there's no point showing an already-ended session). Keyed by session_id
+ *     when present so two same-named sessions get distinct slots; falls back to the
+ *     name when no id is available (e.g. a manual curl with X-Claude-State).
+ */
+function dispatch(sid: string, name: string, state: SessionState): string | null {
+	if (sid && setState(sid, state)) return sid;
+	if (setState(name, state)) return name;
+	if (state !== "offline") {
+		const route = sid || name;
+		if (claimPool(route, name) && setState(route, state)) return route;
+	}
+	return null;
+}
+
 function handleEvent(req: IncomingMessage, body: string): void {
 	let payload: HookPayload = {};
 	if (body.trim().length) {
@@ -156,8 +183,7 @@ function handleEvent(req: IncomingMessage, body: string): void {
 		log.warn(`event ${event}: no X-Claude-Button and no cwd to fall back on; ignored`);
 		return;
 	}
-
-	captureHostApp(req, button);
+	const sid = resolveSession(payload);
 
 	const state = explicitState(req) ?? classify(payload);
 	if (!state) {
@@ -165,17 +191,14 @@ function handleEvent(req: IncomingMessage, body: string): void {
 		return;
 	}
 
-	let painted = setState(button, state);
-	if (!painted && state !== "offline" && claimPool(button)) {
-		// No named key (and no already-claimed pool key) watches this session, but a
-		// free/evictable pool slot took it — repaint now that it's bound. We don't
-		// claim a slot just to show an already-ended session (state === "offline").
-		painted = setState(button, state);
-	}
-	if (painted) {
-		log.debug(`${event} -> "${button}" = ${state}`);
+	const route = dispatch(sid, button, state);
+	if (route) {
+		// Learn the host app against the routing key the event actually landed on, so
+		// click-to-focus targets the right session even on an auto-assigned pool slot.
+		captureHostApp(req, route);
+		log.debug(`${event} -> "${button}" = ${state} (route ${route})`);
 	} else {
-		log.info(`event ${event} for "${button}" -> ${state}, but no key watches "${button}" and no pool slot free; ignored`);
+		log.info(`event ${event} for "${button}" -> ${state}, but no key watches it and no pool slot free; ignored`);
 	}
 }
 

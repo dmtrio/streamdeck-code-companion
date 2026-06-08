@@ -82,8 +82,16 @@ function toImage(svg: string): string {
 	return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 
+// The registry is keyed by a **routing key**: the opaque string that identifies a
+// session. For an explicitly-named key it is the configured name; for an auto-assign
+// pool slot it is the session's `session_id` (so two sessions sharing a CLAUDE_BUTTON
+// name still get distinct keys). The text painted on the key is a separate *display
+// label* (see {@link labelByKey}), which falls back to the routing key when unset.
+// Keeping these distinct is what lets a pool slot route by session_id yet show a name
+// — and is the seam along which Tier 2 (named keys claimed per-session) will extend.
 const actionsByName = new Map<string, Map<string, KeyAction>>();
 const nameById = new Map<string, string>();
+const labelByKey = new Map<string, string>();
 const stylesById = new Map<string, KeyStyles>();
 const stateByName = new Map<string, SessionState>();
 const timerByName = new Map<string, NodeJS.Timeout>();
@@ -174,10 +182,16 @@ const slotHeldMs = (elapsed: number): number => Math.max(0, elapsed - SLOT_SETTL
 
 // --- per-key image resolution ---------------------------------------------
 
-/** The image a key should show right now, given the name's state and elapsed time. */
-function imageFor(name: string, id: string, state: SessionState, elapsed: number): string {
+/**
+ * The image a key should show right now, given its routing key's state and elapsed
+ * time. `key` is the routing key (used for state/schedule lookups); the text drawn on
+ * the key is the separate display label (so a pool slot keyed by session_id still
+ * shows its session name).
+ */
+function imageFor(key: string, id: string, state: SessionState, elapsed: number): string {
 	const st = stylesById.get(id) ?? DEFAULT_STYLES;
-	const sleepMs = sleepAfterMsByName.get(name) ?? 0;
+	const label = labelByKey.get(key) ?? key;
+	const sleepMs = sleepAfterMsByName.get(key) ?? 0;
 	// Sleep is reached two ways: an explicit "sleep" state (Claude's idle_prompt), or
 	// the per-key idle timer expiring. Restart the sleep animation from frame 0 either way.
 	const fromTimeout = state === "idle" && sleepMs > 0 && elapsed >= sleepMs;
@@ -189,46 +203,46 @@ function imageFor(name: string, id: string, state: SessionState, elapsed: number
 	let builtin: () => string;
 	if (state === "offline") {
 		style = st.disconnected;
-		builtin = () => (st.disconnected === "robot" ? robotOutlineSvg(name) : neutralSvg(name));
+		builtin = () => (st.disconnected === "robot" ? robotOutlineSvg(label) : neutralSvg(label));
 	} else if (asleep) {
 		style = st.sleep;
-		builtin = () => sleepFrame(name, Math.floor(sleepElapsed / 200) % SLEEP_FRAME_COUNT);
+		builtin = () => sleepFrame(label, Math.floor(sleepElapsed / 200) % SLEEP_FRAME_COUNT);
 	} else if (state === "idle") {
 		style = st.idle;
-		builtin = () => (st.idle === "slot" ? idleSlotFrame(name) : idleSvg(name, idleBlinkClosed(name, elapsed)));
+		builtin = () => (st.idle === "slot" ? idleSlotFrame(label) : idleSvg(label, idleBlinkClosed(key, elapsed)));
 	} else if (state === "busy") {
 		style = st.busy;
 		builtin = () => {
 			if (st.busy === "code") {
-				const c = codeFlash(name, elapsed);
-				return busyCodeFrame(name, c.word, c.color);
+				const c = codeFlash(key, elapsed);
+				return busyCodeFrame(label, c.word, c.color);
 			}
 			const f = Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT;
-			if (st.busy === "rain") return busyRainFrame(name, f);
-			if (st.busy === "slot") return busySlotFrame(name, f);
-			return busyFrame(name, f);
+			if (st.busy === "rain") return busyRainFrame(label, f);
+			if (st.busy === "slot") return busySlotFrame(label, f);
+			return busyFrame(label, f);
 		};
 	} else if (state === "question") {
 		style = st.attention;
 		builtin = () => {
-			if (st.attention === "static") return questionSvg(name);
-			if (st.attention === "slot") return questionSlotFrame(name, slotSettlePhase(elapsed), slotHeldMs(elapsed));
+			if (st.attention === "static") return questionSvg(label);
+			if (st.attention === "slot") return questionSlotFrame(label, slotSettlePhase(elapsed), slotHeldMs(elapsed));
 			if (st.attention === "wiggle") {
-				const w = wiggleParams(name, elapsed);
-				return questionWiggleFrame(name, w.deg, w.scale);
+				const w = wiggleParams(key, elapsed);
+				return questionWiggleFrame(label, w.deg, w.scale);
 			}
-			return questionPulseFrame(name, Math.floor(elapsed / 850) % 2 === 1);
+			return questionPulseFrame(label, Math.floor(elapsed / 850) % 2 === 1);
 		};
 	} else {
 		style = st.error;
 		builtin = () =>
 			st.error === "slot"
-				? errorSlotFrame(name, slotSettlePhase(elapsed), slotHeldMs(elapsed))
-				: errorFrame(name, Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT);
+				? errorSlotFrame(label, slotSettlePhase(elapsed), slotHeldMs(elapsed))
+				: errorFrame(label, Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT);
 	}
 
 	if (isCustom(style)) {
-		const img = customImage(style, name, asleep ? sleepElapsed : elapsed);
+		const img = customImage(style, label, asleep ? sleepElapsed : elapsed);
 		if (img) return img; // else the folder vanished — fall through to the built-in
 	}
 	return toImage(builtin());
@@ -365,6 +379,7 @@ export function detach(id: string): void {
 		stopTimer(name);
 		actionsByName.delete(name);
 		startedAtByName.delete(name);
+		labelByKey.delete(name);
 		codeByName.delete(name);
 		blinkByName.delete(name);
 		wiggleByName.delete(name);
@@ -399,9 +414,11 @@ export function watchedNames(): string[] {
 
 // --- auto-assign pool ------------------------------------------------------
 // A pool key has no preset name. When a session fires an event that no named key
-// (and no already-claimed pool key) watches, the bridge calls claimPool() to bind
-// the next free pool key to that session's name — at which point it becomes an
-// ordinary watcher via attach() and the normal paint pipeline takes over.
+// (and no already-claimed pool slot) watches, the bridge calls claimPool() to bind
+// the next free pool key to that session — keyed by the session's routing key
+// (session_id), labelled with its display name. It then becomes an ordinary watcher
+// via attach() and the normal paint pipeline takes over. Because the binding is by
+// session_id, two sessions sharing a name each get their own slot.
 //
 // "Next free" is spatial: pool keys are ordered top-left -> bottom-right so a fresh
 // session lands on a predictable slot. When every pool key is claimed, the least
@@ -410,27 +427,31 @@ export function watchedNames(): string[] {
 // if only those remain the claim fails and the event is dropped (it will claim a
 // slot on its next event, once one frees up). An evicted session simply re-claims
 // a (possibly different) slot the next time it's active.
+//
+// Tier 2 will reuse pickPoolSlot()/claim machinery to let explicitly-named keys also
+// be claimed per-session (first same-name session takes the named key, the rest
+// overflow here) — hence the routing-key/label split lives in the shared layer above.
 
 type PoolEntry = { action: KeyAction; opts: KeyOptions; col: number; row: number };
 
 const poolById = new Map<string, PoolEntry>();
-const poolNameById = new Map<string, string>(); // claimed pool key id -> session name
-const poolIdByName = new Map<string, string>(); // session name -> claimed pool key id
+const routeByPoolId = new Map<string, string>(); // claimed pool key id -> routing key (session_id)
+const poolIdByRoute = new Map<string, string>(); // routing key -> claimed pool key id
 
 /** Register (or update) a key as an auto-assign pool slot. */
 export function registerPool(action: KeyAction, opts: KeyOptions, col: number, row: number): void {
 	const id = action.id;
 	poolById.set(id, { action, opts, col, row });
 
-	const claimedName = poolNameById.get(id);
-	if (claimedName) {
+	const claimedRoute = routeByPoolId.get(id);
+	if (claimedRoute) {
 		// Settings changed while this slot holds a live session: refresh its styles
-		// in place (re-attach under the same name) without dropping the binding.
-		attach(action, claimedName, opts);
+		// in place (re-attach under the same routing key) without dropping the binding.
+		attach(action, claimedRoute, opts);
 		return;
 	}
 
-	// Unclaimed: drop any stale name binding and show the waiting placeholder.
+	// Unclaimed: drop any stale binding and show the waiting placeholder.
 	if (nameById.has(id)) detach(id);
 	const img = toImage(poolWaitingSvg());
 	lastImgById.set(id, img);
@@ -440,11 +461,11 @@ export function registerPool(action: KeyAction, opts: KeyOptions, col: number, r
 
 /** Remove a key from the pool (key disappeared, or auto-assign toggled off). */
 export function unregisterPool(id: string): void {
-	const name = poolNameById.get(id);
-	if (name) {
+	const route = routeByPoolId.get(id);
+	if (route) {
 		detach(id); // release the session binding it currently holds
-		poolNameById.delete(id);
-		poolIdByName.delete(name);
+		routeByPoolId.delete(id);
+		poolIdByRoute.delete(route);
 	}
 	poolById.delete(id);
 }
@@ -455,81 +476,83 @@ const EVICT_TIERS: SessionState[] = ["offline", "sleep", "idle"];
 /** Pick a free pool key, or evict the best inactive one. Returns its id, or null. */
 function pickPoolSlot(): string | null {
 	const free: PoolEntry[] = [];
-	for (const [id, e] of poolById) if (!poolNameById.has(id)) free.push(e);
+	for (const [id, e] of poolById) if (!routeByPoolId.has(id)) free.push(e);
 	if (free.length) {
 		free.sort((a, b) => a.row - b.row || a.col - b.col);
-		return idOf(free[0]);
+		return free[0].action.id;
 	}
 	// All claimed — evict by tier, then by oldest activity (startedAtByName).
 	for (const tier of EVICT_TIERS) {
 		let bestId: string | null = null;
 		let bestAt = Infinity;
-		for (const [id, name] of poolNameById) {
-			if ((stateByName.get(name) ?? "offline") !== tier) continue;
-			const at = startedAtByName.get(name) ?? 0;
+		for (const [id, route] of routeByPoolId) {
+			if ((stateByName.get(route) ?? "offline") !== tier) continue;
+			const at = startedAtByName.get(route) ?? 0;
 			if (at < bestAt) {
 				bestAt = at;
 				bestId = id;
 			}
 		}
 		if (bestId) {
-			const victim = poolNameById.get(bestId)!;
-			poolNameById.delete(bestId);
-			poolIdByName.delete(victim);
-			log.info(`pool full — evicting "${victim}" (${tier}) to make room`);
+			const victim = routeByPoolId.get(bestId)!;
+			routeByPoolId.delete(bestId);
+			poolIdByRoute.delete(victim);
+			log.info(`pool full — evicting "${labelByKey.get(victim) ?? victim}" (${tier}) to make room`);
 			return bestId;
 		}
 	}
 	return null; // every slot is busy/question/error — leave them be
 }
 
-function idOf(entry: PoolEntry): string {
-	return entry.action.id;
-}
-
 /**
- * Bind the next available pool key to `name`. Returns true if a slot was claimed
- * (caller should then setState), false if the pool is empty or fully occupied by
- * active sessions. A no-op (returns true) if `name` already holds a pool slot.
+ * Bind the next available pool key to a session. `route` is the routing key
+ * (session_id, or the name when no id is available); `label` is the text to paint.
+ * Returns true if a slot was claimed (caller should then setState), false if the
+ * pool is empty or fully occupied by active sessions. A no-op (returns true) if
+ * `route` already holds a pool slot.
  */
-export function claimPool(name: string): boolean {
-	const trimmed = name.trim();
-	if (!trimmed) return false;
-	if (poolIdByName.has(trimmed)) return true; // already claimed (shouldn't normally reach here)
+export function claimPool(route: string, label: string): boolean {
+	const r = route.trim();
+	if (!r) return false;
+	if (poolIdByRoute.has(r)) return true; // already claimed (shouldn't normally reach here)
 
 	const id = pickPoolSlot();
 	if (!id) return false;
 	const entry = poolById.get(id)!;
-	// attach() detaches any previous name on this key (the evicted victim) for us.
-	attach(entry.action, trimmed, entry.opts);
-	poolNameById.set(id, trimmed);
-	poolIdByName.set(trimmed, id);
-	log.debug(`claimed pool key ${id} -> "${trimmed}"`);
+	// Set the label before attach() so the slot's first paint shows the name, not the id.
+	labelByKey.set(r, label.trim() || r);
+	// attach() detaches any previous routing key on this key (the evicted victim) for us.
+	attach(entry.action, r, entry.opts);
+	routeByPoolId.set(id, r);
+	poolIdByRoute.set(r, id);
+	log.debug(`claimed pool key ${id} -> "${label}" (route ${r})`);
 	return true;
 }
 
-/** Snapshot of pool assignments (for /health). */
+/** Snapshot of pool assignments (for /health): pool key id -> display label. */
 export function poolStatus(): { size: number; claimed: Record<string, string> } {
 	const claimed: Record<string, string> = {};
-	for (const [id, name] of poolNameById) claimed[id] = name;
+	for (const [id, route] of routeByPoolId) claimed[id] = labelByKey.get(route) ?? route;
 	return { size: poolById.size, claimed };
 }
 
 // --- host-app registry (for click-to-focus) -------------------------------
-// The GUI app hosting each session, learned from hook events (notifier-detected).
-const hostAppByName = new Map<string, string>();
+// The GUI app hosting each session, learned from hook events (notifier-detected),
+// keyed by routing key so per-session focus works even for auto-assigned pool slots.
+const hostAppByRoute = new Map<string, string>();
 
-/** Record the app hosting the session named `name` (called by the bridge). */
-export function setHostApp(name: string, app: string): void {
-	if (app) hostAppByName.set(name, app);
+/** Record the app hosting the session at routing key `route` (called by the bridge). */
+export function setHostApp(route: string, app: string): void {
+	if (app) hostAppByRoute.set(route, app);
 }
 
-/** The auto-detected host app for `name`, if one has been learned. */
-export function getHostApp(name: string): string | undefined {
-	return hostAppByName.get(name);
+/** The auto-detected host app for the session a given key is currently bound to. */
+export function getHostAppForKeyId(id: string): string | undefined {
+	const route = nameById.get(id);
+	return route ? hostAppByRoute.get(route) : undefined;
 }
 
 /** Snapshot of learned host apps (for /health). */
 export function hostApps(): Record<string, string> {
-	return Object.fromEntries(hostAppByName);
+	return Object.fromEntries(hostAppByRoute);
 }

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 
 import streamDeck, { action, type DidReceiveSettingsEvent, type KeyAction, type KeyDownEvent, type SendToPluginEvent, SingletonAction, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
-import { attach, detach, getHostApp, type KeyOptions, registerPool, unregisterPool } from "../keys";
+import { attach, detach, getHostAppForKeyId, type KeyOptions, registerPool, unregisterPool } from "../keys";
 import { DATASOURCE, ensureAnimationsDir, menuItems, refresh } from "../animations";
 
 /** Reveal a folder in the OS file manager (Finder / Explorer / xdg). */
@@ -119,9 +119,11 @@ export class ClaudeSession extends SingletonAction<SessionSettings> {
 	override onKeyDown(ev: KeyDownEvent<SessionSettings>): void {
 		const log = streamDeck.logger.createScope("focus");
 		const { name, focusApp } = ev.payload.settings;
-		// Manual override wins; otherwise use the app auto-detected from hook events.
+		// Manual override wins; otherwise use the app auto-detected from hook events for
+		// whichever session this key is currently bound to (its runtime routing key —
+		// works for auto-assigned pool slots, which have no configured name).
 		const override = (focusApp ?? "").trim();
-		const app = override || (name ? getHostApp(name.trim()) : undefined);
+		const app = override || getHostAppForKeyId(ev.action.id);
 		if (!app) {
 			log.debug(`onKeyDown: no focus target yet for "${name ?? ""}" (no override, host app not learned)`);
 			return;

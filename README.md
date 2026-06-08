@@ -87,6 +87,14 @@ on — same states, animations, and press-to-focus.
 - Mix freely: pre-name the keys you care about, and leave a few on Auto-assign to
   catch everything else.
 
+**Same name, separate keys.** Auto-assign slots are claimed per **session** (by Claude
+Code's `session_id`), not per name — so two sessions started with the *same*
+`CLAUDE_BUTTON` (or the same cwd-basename fallback) each get their **own** pool key,
+both labelled with that name. This is the way to track several bots in the same project
+without inventing distinct names. (A *named* key still mirrors by name: if two sessions
+share a name and you've pre-named a key for it, they'll share that one key — use
+Auto-assign keys to keep them apart.)
+
 You can still set `CLAUDE_BUTTON` (or rely on the cwd-basename fallback) — that name
 is just what the claimed pool key displays.
 
