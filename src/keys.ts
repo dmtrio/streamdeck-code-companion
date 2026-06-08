@@ -412,80 +412,129 @@ export function watchedNames(): string[] {
 	return [...actionsByName.keys()];
 }
 
-// --- auto-assign pool ------------------------------------------------------
-// A pool key has no preset name. When a session fires an event that no named key
-// (and no already-claimed pool slot) watches, the bridge calls claimPool() to bind
-// the next free pool key to that session — keyed by the session's routing key
-// (session_id), labelled with its display name. It then becomes an ordinary watcher
-// via attach() and the normal paint pipeline takes over. Because the binding is by
-// session_id, two sessions sharing a name each get their own slot.
+// --- session slots (named + auto-assign pool) ------------------------------
+// Every session key is a *slot* that gets claimed by a session at runtime, keyed by
+// the session's routing key (session_id) and labelled with its display name. Two
+// kinds of slot, differing only in which sessions they accept:
+//   - named slot: accepts only sessions whose name matches its configured name. The
+//     first matching session claims it; further same-name sessions overflow to pool.
+//   - pool slot (auto-assign): accepts any session.
 //
-// "Next free" is spatial: pool keys are ordered top-left -> bottom-right so a fresh
-// session lands on a predictable slot. When every pool key is claimed, the least
-// recently active *inactive* slot (offline, then sleep, then idle — oldest first)
-// is evicted. A slot that is busy / awaiting a prompt / in error is never stolen;
-// if only those remain the claim fails and the event is dropped (it will claim a
-// slot on its next event, once one frees up). An evicted session simply re-claims
-// a (possibly different) slot the next time it's active.
+// A claimed slot becomes an ordinary watcher via attach() and the normal paint
+// pipeline takes over. Because binding is by session_id, two sessions sharing a name
+// each get their own slot.
 //
-// Tier 2 will reuse pickPoolSlot()/claim machinery to let explicitly-named keys also
-// be claimed per-session (first same-name session takes the named key, the rest
-// overflow here) — hence the routing-key/label split lives in the shared layer above.
+// An *unclaimed* named slot still shows its name (offline) by attaching to a routing
+// key equal to that name — purely for display; a real session rebinds it to its id on
+// claim. An unclaimed pool slot shows the "waiting" placeholder.
+//
+// Pool slots are ordered top-left -> bottom-right so a fresh session lands on a
+// predictable one. When all pool slots are claimed, the least-recently-active
+// *inactive* one (offline, then sleep, then idle — oldest first) is evicted; a slot
+// that is busy / awaiting a prompt / in error is never stolen. Named slots are never
+// evicted or repurposed (a named key only ever shows its own name); a matching
+// session may reuse one whose session has ended (offline).
 
-type PoolEntry = { action: KeyAction; opts: KeyOptions; col: number; row: number };
+type Slot = { action: KeyAction; opts: KeyOptions; name: string; pool: boolean; col: number; row: number };
 
-const poolById = new Map<string, PoolEntry>();
-const routeByPoolId = new Map<string, string>(); // claimed pool key id -> routing key (session_id)
-const poolIdByRoute = new Map<string, string>(); // routing key -> claimed pool key id
+const slotById = new Map<string, Slot>();
+const routeBySlotId = new Map<string, string>(); // claimed slot id -> routing key (session_id)
+const slotIdByRoute = new Map<string, string>(); // routing key -> claimed slot id
 
-/** Register (or update) a key as an auto-assign pool slot. */
-export function registerPool(action: KeyAction, opts: KeyOptions, col: number, row: number): void {
+/** Register (or update) a session key as a named or auto-assign (pool) slot. */
+export function registerSlot(action: KeyAction, name: string, pool: boolean, opts: KeyOptions, col: number, row: number): void {
 	const id = action.id;
-	poolById.set(id, { action, opts, col, row });
+	const n = name.trim();
+	slotById.set(id, { action, opts, name: n, pool, col, row });
 
-	const claimedRoute = routeByPoolId.get(id);
+	const claimedRoute = routeBySlotId.get(id);
 	if (claimedRoute) {
-		// Settings changed while this slot holds a live session: refresh its styles
-		// in place (re-attach under the same routing key) without dropping the binding.
+		// Settings changed while this slot holds a live session: refresh its styles in
+		// place (re-attach under the same routing key) without dropping the binding.
 		attach(action, claimedRoute, opts);
 		return;
 	}
 
-	// Unclaimed: drop any stale binding and show the waiting placeholder.
-	if (nameById.has(id)) detach(id);
-	const img = toImage(poolWaitingSvg());
-	lastImgById.set(id, img);
-	void action.setImage(img);
-	log.debug(`registered pool key ${id} at (${col},${row}); pool size ${poolById.size}`);
+	if (pool) {
+		// Unclaimed pool slot: drop any stale binding and show the waiting placeholder.
+		if (nameById.has(id)) detach(id);
+		const img = toImage(poolWaitingSvg());
+		lastImgById.set(id, img);
+		void action.setImage(img);
+	} else {
+		// Unclaimed named slot: show its name (offline) by binding to a name-routing key.
+		// A real session rebinds it to its session_id when it claims the slot.
+		attach(action, n, opts);
+	}
+	log.debug(`registered ${pool ? "pool" : `named "${n}"`} slot ${id} at (${col},${row}); slots ${slotById.size}`);
 }
 
-/** Remove a key from the pool (key disappeared, or auto-assign toggled off). */
-export function unregisterPool(id: string): void {
-	const route = routeByPoolId.get(id);
+/** Remove a slot (key disappeared, or its kind/name changed). */
+export function unregisterSlot(id: string): void {
+	const route = routeBySlotId.get(id);
 	if (route) {
-		detach(id); // release the session binding it currently holds
-		routeByPoolId.delete(id);
-		poolIdByRoute.delete(route);
+		routeBySlotId.delete(id);
+		slotIdByRoute.delete(route);
 	}
-	poolById.delete(id);
+	detach(id); // releases whatever routing key it currently paints (claimed sid or name)
+	slotById.delete(id);
+}
+
+/** Bind a slot to a routing key with a display label, painting via the normal pipeline. */
+function bindSlot(id: string, route: string, label: string): void {
+	const slot = slotById.get(id)!;
+	const prev = routeBySlotId.get(id);
+	if (prev && prev !== route) slotIdByRoute.delete(prev); // releasing an evicted/ended session
+	// Set the label before attach() so the slot's first paint shows the name, not the id.
+	labelByKey.set(route, label.trim() || route);
+	attach(slot.action, route, slot.opts); // detaches any previous routing key on this key
+	routeBySlotId.set(id, route);
+	slotIdByRoute.set(route, id);
+}
+
+/**
+ * Claim a free *named* slot matching `name` for a session. Returns true if one was
+ * claimed (or `route` already holds a slot), false if no matching named slot is free.
+ * Prefers an unclaimed slot, then one whose session has ended (offline), top-left first.
+ */
+export function claimNamed(route: string, name: string): boolean {
+	const r = route.trim();
+	const n = name.trim();
+	if (!r || !n) return false;
+	if (slotIdByRoute.has(r)) return true; // already claimed
+
+	type Cand = { id: string; slot: Slot; rank: number };
+	const cands: Cand[] = [];
+	for (const [id, slot] of slotById) {
+		if (slot.pool || slot.name !== n) continue;
+		const claimed = routeBySlotId.get(id);
+		if (!claimed) cands.push({ id, slot, rank: 2 }); // unclaimed: best
+		else if ((stateByName.get(claimed) ?? "offline") === "offline") cands.push({ id, slot, rank: 1 }); // ended: reusable
+	}
+	if (!cands.length) return false;
+	cands.sort((a, b) => b.rank - a.rank || a.slot.row - b.slot.row || a.slot.col - b.slot.col);
+	bindSlot(cands[0].id, r, n);
+	log.debug(`claimed named slot ${cands[0].id} -> "${n}" (route ${r})`);
+	return true;
 }
 
 /** Inactive states are evictable; oldest (least-recently-active) first within a tier. */
 const EVICT_TIERS: SessionState[] = ["offline", "sleep", "idle"];
 
-/** Pick a free pool key, or evict the best inactive one. Returns its id, or null. */
+/** Pick a free pool slot, or evict the best inactive one. Returns its id, or null. */
 function pickPoolSlot(): string | null {
-	const free: PoolEntry[] = [];
-	for (const [id, e] of poolById) if (!routeByPoolId.has(id)) free.push(e);
+	const free: Slot[] = [];
+	for (const [id, s] of slotById) if (s.pool && !routeBySlotId.has(id)) free.push(s);
 	if (free.length) {
 		free.sort((a, b) => a.row - b.row || a.col - b.col);
 		return free[0].action.id;
 	}
-	// All claimed — evict by tier, then by oldest activity (startedAtByName).
+	// All pool slots claimed — evict by tier, then by oldest activity (startedAtByName).
 	for (const tier of EVICT_TIERS) {
 		let bestId: string | null = null;
 		let bestAt = Infinity;
-		for (const [id, route] of routeByPoolId) {
+		for (const [id, route] of routeBySlotId) {
+			if (!slotById.get(id)?.pool) continue; // never evict a named slot
 			if ((stateByName.get(route) ?? "offline") !== tier) continue;
 			const at = startedAtByName.get(route) ?? 0;
 			if (at < bestAt) {
@@ -494,46 +543,53 @@ function pickPoolSlot(): string | null {
 			}
 		}
 		if (bestId) {
-			const victim = routeByPoolId.get(bestId)!;
-			routeByPoolId.delete(bestId);
-			poolIdByRoute.delete(victim);
+			const victim = routeBySlotId.get(bestId)!;
+			routeBySlotId.delete(bestId);
+			slotIdByRoute.delete(victim);
 			log.info(`pool full — evicting "${labelByKey.get(victim) ?? victim}" (${tier}) to make room`);
 			return bestId;
 		}
 	}
-	return null; // every slot is busy/question/error — leave them be
+	return null; // every pool slot is busy/question/error — leave them be
 }
 
 /**
- * Bind the next available pool key to a session. `route` is the routing key
- * (session_id, or the name when no id is available); `label` is the text to paint.
- * Returns true if a slot was claimed (caller should then setState), false if the
- * pool is empty or fully occupied by active sessions. A no-op (returns true) if
- * `route` already holds a pool slot.
+ * Claim a pool slot (overflow) for a session. `route` is the routing key, `label` the
+ * text to paint. Returns true if a slot was claimed (or `route` already holds one),
+ * false if there are no pool slots or all are occupied by active sessions.
  */
 export function claimPool(route: string, label: string): boolean {
 	const r = route.trim();
 	if (!r) return false;
-	if (poolIdByRoute.has(r)) return true; // already claimed (shouldn't normally reach here)
+	if (slotIdByRoute.has(r)) return true; // already claimed
 
 	const id = pickPoolSlot();
 	if (!id) return false;
-	const entry = poolById.get(id)!;
-	// Set the label before attach() so the slot's first paint shows the name, not the id.
-	labelByKey.set(r, label.trim() || r);
-	// attach() detaches any previous routing key on this key (the evicted victim) for us.
-	attach(entry.action, r, entry.opts);
-	routeByPoolId.set(id, r);
-	poolIdByRoute.set(r, id);
-	log.debug(`claimed pool key ${id} -> "${label}" (route ${r})`);
+	bindSlot(id, r, label);
+	log.debug(`claimed pool slot ${id} -> "${label}" (route ${r})`);
 	return true;
 }
 
-/** Snapshot of pool assignments (for /health): pool key id -> display label. */
-export function poolStatus(): { size: number; claimed: Record<string, string> } {
+/**
+ * The routing key of a currently-claimed slot whose display label matches `label`, if
+ * any. Lets a manual/no-session event (e.g. a curl with X-Claude-Button + X-Claude-State)
+ * still target a session that a real claim has rebound from its name to its session_id.
+ */
+export function routeForLabel(label: string): string | undefined {
+	const l = label.trim();
+	if (!l) return undefined;
+	for (const route of slotIdByRoute.keys()) if ((labelByKey.get(route) ?? route) === l) return route;
+	return undefined;
+}
+
+/** Snapshot of slot assignments (for /health): slot id -> display label, plus counts. */
+export function slotStatus(): { named: number; pool: number; claimed: Record<string, string> } {
+	let named = 0;
+	let pool = 0;
+	for (const s of slotById.values()) s.pool ? pool++ : named++;
 	const claimed: Record<string, string> = {};
-	for (const [id, route] of routeByPoolId) claimed[id] = labelByKey.get(route) ?? route;
-	return { size: poolById.size, claimed };
+	for (const [id, route] of routeBySlotId) claimed[id] = labelByKey.get(route) ?? route;
+	return { named, pool, claimed };
 }
 
 // --- host-app registry (for click-to-focus) -------------------------------

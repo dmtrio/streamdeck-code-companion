@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 
 import streamDeck, { action, type DidReceiveSettingsEvent, type KeyAction, type KeyDownEvent, type SendToPluginEvent, SingletonAction, type WillAppearEvent, type WillDisappearEvent } from "@elgato/streamdeck";
 
-import { attach, detach, getHostAppForKeyId, type KeyOptions, registerPool, unregisterPool } from "../keys";
+import { attach, getHostAppForKeyId, type KeyOptions, registerSlot, unregisterSlot } from "../keys";
 import { DATASOURCE, ensureAnimationsDir, menuItems, refresh } from "../animations";
 
 /** Reveal a folder in the OS file manager (Finder / Explorer / xdg). */
@@ -78,18 +78,24 @@ export class ClaudeSession extends SingletonAction<SessionSettings> {
 	}
 
 	override onWillDisappear(ev: WillDisappearEvent<SessionSettings>): void {
-		// A key may be either a named watcher or a pool slot; clear both bindings.
-		unregisterPool(ev.action.id);
-		detach(ev.action.id);
+		unregisterSlot(ev.action.id);
 	}
 
-	/** Bind a key as a pool slot when auto-assign is on, else as a named watcher. */
+	/**
+	 * Register the key as a claimable slot: a pool slot when auto-assign is on, a named
+	 * slot when it has a name, or inert (the "set name" placeholder) when neither.
+	 */
 	private apply(action: KeyAction, s: SessionSettings, coordinates?: { column: number; row: number }): void {
+		const name = (s.name ?? "").trim();
+		const col = coordinates?.column ?? 0;
+		const row = coordinates?.row ?? 0;
 		if (s.pool) {
-			registerPool(action, toOptions(s), coordinates?.column ?? 0, coordinates?.row ?? 0);
+			registerSlot(action, "", true, toOptions(s), col, row);
+		} else if (name) {
+			registerSlot(action, name, false, toOptions(s), col, row);
 		} else {
-			unregisterPool(action.id); // leave the pool if it was a slot before
-			attach(action, s.name ?? "", toOptions(s));
+			unregisterSlot(action.id); // drop any prior slot binding
+			attach(action, "", toOptions(s)); // shows the "set name" placeholder
 		}
 	}
 

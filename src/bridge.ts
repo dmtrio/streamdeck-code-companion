@@ -20,7 +20,7 @@ import { basename } from "node:path";
 import streamDeck from "@elgato/streamdeck";
 
 import { loadConfig } from "./config";
-import { claimPool, hostApps, poolStatus, setHostApp, type SessionState, setState, watchedNames } from "./keys";
+import { claimNamed, claimPool, hostApps, routeForLabel, setHostApp, type SessionState, setState, slotStatus, watchedNames } from "./keys";
 
 const log = streamDeck.logger.createScope("bridge");
 
@@ -139,24 +139,33 @@ function resolveSession(payload: HookPayload): string {
 }
 
 /**
- * Route an event to a key and return the routing key it landed on (or null if dropped).
+ * Route an event to a slot and return the routing key it landed on (or null if dropped).
  *
- * Priority:
- *  1. The session already holds a pool slot (keyed by session_id) — paint it.
- *  2. A named key watches the display name — paint it (Tier 1: same-name sessions
- *     mirror one named key; Tier 2 will instead claim a named key per session).
- *  3. Otherwise claim a fresh pool slot for this session (skipped for "offline",
- *     since there's no point showing an already-ended session). Keyed by session_id
- *     when present so two same-named sessions get distinct slots; falls back to the
- *     name when no id is available (e.g. a manual curl with X-Claude-State).
+ * For a real session (has session_id) the binding is per-session:
+ *  1. The session already holds a slot — paint it.
+ *  2. Claim a free *named* slot matching the session's name (first same-name session
+ *     wins it); the slot then follows this session by id.
+ *  3. Overflow: claim an auto-assign pool slot.
+ * Claims are skipped for "offline" (no point showing an already-ended session).
+ *
+ * With no session_id (a manual curl with X-Claude-State, or a very old build) we route
+ * by name: an unclaimed named slot is bound to its name, so setState(name) paints it;
+ * else a slot already claimed under this display name (by a real session) is targeted
+ * by label; else overflow to the pool keyed by name.
  */
 function dispatch(sid: string, name: string, state: SessionState): string | null {
-	if (sid && setState(sid, state)) return sid;
-	if (setState(name, state)) return name;
-	if (state !== "offline") {
-		const route = sid || name;
-		if (claimPool(route, name) && setState(route, state)) return route;
+	if (sid) {
+		if (setState(sid, state)) return sid;
+		if (state !== "offline") {
+			if (claimNamed(sid, name) && setState(sid, state)) return sid;
+			if (claimPool(sid, name) && setState(sid, state)) return sid;
+		}
+		return null;
 	}
+	if (setState(name, state)) return name;
+	const labelled = routeForLabel(name);
+	if (labelled && setState(labelled, state)) return labelled;
+	if (state !== "offline" && claimPool(name, name) && setState(name, state)) return name;
 	return null;
 }
 
@@ -210,7 +219,7 @@ export function startBridge(): void {
 
 		if (req.method === "GET" && path === "/health") {
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify({ ok: true, watching: watchedNames(), hostApps: hostApps(), pool: poolStatus() }));
+			res.end(JSON.stringify({ ok: true, watching: watchedNames(), hostApps: hostApps(), slots: slotStatus() }));
 			return;
 		}
 
