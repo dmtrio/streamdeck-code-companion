@@ -194,6 +194,23 @@ export STREAMDECK_BRIDGE_TOKEN="pick-a-long-random-secret"
 > flickering your keys. Restart the plugin after editing `bridge.json`:
 > `streamdeck restart io.dmetr.code-companion`.
 
+> **A token applies to *local* sessions too, not just remote.** Once `bridge.json`
+> has a `token`, every POST without a matching `X-Bridge-Token` is rejected with
+> `401` — including hooks from Claude running on the same Mac. Symptom: local keys
+> stop updating while remote ones still work (because the remote shell exports the
+> token and the local one doesn't). Give local sessions the token by adding it to
+> `~/.claude/settings.json` so every Claude session's hooks inherit it:
+>
+> ```json
+> {
+>   "env": { "STREAMDECK_BRIDGE_TOKEN": "pick-a-long-random-secret" }
+> }
+> ```
+>
+> (Exporting it in your shell profile works too, but `settings.json` is more robust
+> — it reaches Claude regardless of how it was launched, including from GUI apps
+> that never source your profile.) Takes effect on the next Claude session.
+
 ## Flagging errors
 
 Claude Code's hooks don't expose tool exit status, so the **Error** state isn't
