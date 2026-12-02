@@ -62,7 +62,7 @@ export type KeyOptions = Partial<KeyStyles> & {
 const DEFAULT_STYLES: KeyStyles = {
 	disconnected: "robot",
 	idle: "face",
-	busy: "code",
+	busy: "scope",
 	attention: "pulse",
 	error: "smoke",
 	sleep: "zzz"

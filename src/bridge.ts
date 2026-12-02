@@ -63,16 +63,21 @@ function classify(payload: HookPayload): SessionState | null {
 			return "idle";
 		case "SessionEnd": // session closed — dim the key
 			return "offline";
-		case "UserPromptSubmit": // turn started — go busy immediately, before any tool runs
 		case "PreToolUse":
+			// These tools stop and wait for the user: a question dialog, or plan approval.
+			if (payload.tool_name === "AskUserQuestion" || payload.tool_name === "ExitPlanMode") return "question";
+			return "busy";
+		case "UserPromptSubmit": // turn started — go busy immediately, before any tool runs
 			return "busy";
 		case "PostToolUse":
 			return "busy";
 		case "Stop":
 			return "idle";
-		case "StopFailure": // the turn ended on an API error
-		case "PostToolUseFailure": // a tool call failed
-			return "error";
+		// Three-state mode: only working / finished / question.
+		case "StopFailure": // the turn ended on an API error — it's finished
+			return "idle";
+		case "PostToolUseFailure": // a tool failed; Claude keeps working
+			return "busy";
 		case "Notification":
 			return classifyNotification(payload);
 		default:
@@ -95,7 +100,7 @@ function classifyNotification(p: HookPayload): SessionState | null {
 		case "elicitation_dialog":
 			return "question";
 		case "idle_prompt":
-			return "sleep"; // Claude has been waiting a while — doze the bot off
+			return "idle"; // waiting a while is still just "finished"
 		case "auth_success":
 			return null; // not a session state
 	}
@@ -103,7 +108,7 @@ function classifyNotification(p: HookPayload): SessionState | null {
 	// Fallback for builds that don't send notification_type.
 	const msg = `${p.message ?? ""}`.toLowerCase();
 	if (/permission|elicit|approve|confirm|allow/.test(msg)) return "question";
-	if (/waiting for your input|idle/.test(msg)) return "sleep";
+	if (/waiting for your input|idle/.test(msg)) return "idle";
 	return "question";
 }
 
