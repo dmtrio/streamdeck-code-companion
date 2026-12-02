@@ -25,12 +25,15 @@ sleep | offline | error`):
 
 | Hook event | State |
 |------------|-------|
-| `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `busy` |
+| `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` | `busy` |
+| `PreToolUse` for `AskUserQuestion` / `ExitPlanMode` | `question` |
 | `Notification` (`permission_prompt` / `elicitation_dialog`) | `question` |
-| `Stop`, `SessionStart` | `idle` |
-| `Notification` (`idle_prompt`) | `sleep` |
-| `StopFailure`, `PostToolUseFailure` | `error` |
+| `Stop`, `StopFailure`, `SessionStart`, `Notification` (`idle_prompt`) | `idle` |
 | `SessionEnd` | `offline` |
+
+`SubagentStart` / `SubagentStop` are counted per key: while any subagent is running
+the key shows `busy` even after the main turn's `Stop`, unless the main session is
+waiting on a `question`. A subagent with no events for 15 minutes is dropped.
 
 `error` is also settable directly via the `X-Claude-State` header, bypassing event
 mapping (see "Flagging errors" in the user README) — useful because a plain tool

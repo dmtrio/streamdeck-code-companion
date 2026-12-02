@@ -33,6 +33,9 @@ type HookPayload = {
 	message?: string;
 	tool_name?: string;
 	tool_response?: unknown;
+	/** Set on SubagentStart/SubagentStop, and on hook events fired from inside a subagent. */
+	agent_id?: string;
+	agent_type?: string;
 	// Notification subtype may arrive under one of these keys; confirmed via logs.
 	subtype?: string;
 	notification_type?: string;
@@ -81,7 +84,7 @@ function classify(payload: HookPayload): SessionState | null {
 		case "Notification":
 			return classifyNotification(payload);
 		default:
-			// SubagentStop, PreCompact, etc.
+			// PreCompact, etc. (SubagentStart/SubagentStop are handled by applySubagents.)
 			return null;
 	}
 }
@@ -130,6 +133,83 @@ function captureHostApp(req: IncomingMessage, button: string, cwd?: string): voi
 	if (app) setHostApp(button, app);
 }
 
+// --- subagent tracking -----------------------------------------------------
+// A session can finish its own turn while subagents (e.g. background agents) keep
+// working. Track the running subagents per key so the key stays "working" until
+// the last one stops, instead of showing "finished" as soon as the main turn ends.
+
+/** Forget a subagent we have heard nothing from in this long (missed SubagentStop). */
+const SUBAGENT_STALE_MS = 15 * 60_000;
+
+/** key name -> (agent_id -> last time we heard from it) */
+const subagentsByButton = new Map<string, Map<string, number>>();
+/** key name -> the state the main session itself is in (ignoring subagents) */
+const mainStateByButton = new Map<string, SessionState>();
+
+function runningSubagents(button: string): number {
+	const agents = subagentsByButton.get(button);
+	if (!agents) return 0;
+	const now = Date.now();
+	for (const [id, seen] of agents) if (now - seen > SUBAGENT_STALE_MS) agents.delete(id);
+	return agents.size;
+}
+
+/** What the key shows: a question always wins, then running subagents keep it busy. */
+function displayState(button: string): SessionState | null {
+	const main = mainStateByButton.get(button);
+	if (main === "question" || main === "offline") return main;
+	if (runningSubagents(button) > 0) return "busy";
+	return main ?? null;
+}
+
+/**
+ * Fold an event into the per-key main/subagent bookkeeping and return the state
+ * to paint, or null to leave the key as it is.
+ */
+function applyEvent(button: string, payload: HookPayload): SessionState | null {
+	const event = payload.hook_event_name;
+	const agentId = typeof payload.agent_id === "string" && payload.agent_id ? payload.agent_id : "";
+
+	if (event === "SessionStart" || event === "SessionEnd") subagentsByButton.delete(button);
+
+	if (event === "SubagentStart" || event === "SubagentStop") {
+		if (!agentId) return null;
+		let agents = subagentsByButton.get(button);
+		if (event === "SubagentStart") {
+			if (!agents) subagentsByButton.set(button, (agents = new Map()));
+			agents.set(agentId, Date.now());
+		} else {
+			agents?.delete(agentId);
+		}
+		log.debug(`${event} ${payload.agent_type ?? ""} -> "${button}" has ${runningSubagents(button)} subagent(s)`);
+		return displayState(button);
+	}
+
+	const state = classify(payload);
+
+	// An event from inside a subagent: it is alive, but it says nothing about
+	// whether the main session is waiting on the user.
+	if (agentId && event !== "Notification") {
+		const agents = subagentsByButton.get(button);
+		if (agents?.has(agentId)) agents.set(agentId, Date.now());
+		return displayState(button);
+	}
+
+	if (!state) return null;
+	mainStateByButton.set(button, state);
+	return displayState(button);
+}
+
+/** Drop subagents whose SubagentStop never arrived, and let their keys settle. */
+function pruneStaleSubagents(): void {
+	for (const button of [...subagentsByButton.keys()]) {
+		const before = subagentsByButton.get(button)?.size ?? 0;
+		if (runningSubagents(button) === before) continue;
+		const state = displayState(button);
+		if (state) setState(button, state);
+	}
+}
+
 function resolveButton(req: IncomingMessage, payload: HookPayload): string {
 	const header = req.headers["x-claude-button"];
 	const fromHeader = (Array.isArray(header) ? header[0] : header)?.trim();
@@ -164,7 +244,9 @@ function handleEvent(req: IncomingMessage, body: string): void {
 
 	captureHostApp(req, button, payload.cwd);
 
-	const state = explicitState(req) ?? classify(payload);
+	const explicit = explicitState(req);
+	if (explicit) mainStateByButton.set(button, explicit);
+	const state = explicit ?? applyEvent(button, payload);
 	if (!state) {
 		log.debug(`event ${event} (button "${button}"): no state mapping; ignored`);
 		return;
@@ -227,6 +309,8 @@ export function startBridge(): void {
 		});
 		req.on("error", (err) => log.error("request error", err));
 	});
+
+	setInterval(pruneStaleSubagents, 60_000).unref();
 
 	server.on("error", (err) => log.error(`bridge error on ${cfg.host}:${cfg.port}`, err));
 	server.listen(cfg.port, cfg.host, () => {
