@@ -108,7 +108,8 @@ State changes are driven by Claude Code hooks calling a small notifier script.
   `~/.claude/hooks/` and `chmod +x` it.
 - Wire it into `~/.claude/settings.json` for these events: `UserPromptSubmit`,
   `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`,
-  and — for the error/sleep states — `PostToolUseFailure` and `StopFailure`.
+  `PostToolUseFailure`, `StopFailure`, and `SubagentStart` / `SubagentStop` (keeps a
+  key busy while subagents are still running after the main turn ends).
 
 `UserPromptSubmit` is what flips a key to **busy the instant you submit** — without
 it, busy only fires once a tool runs, so think-first turns look laggy. Claude Code

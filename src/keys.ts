@@ -62,7 +62,7 @@ export type KeyOptions = Partial<KeyStyles> & {
 const DEFAULT_STYLES: KeyStyles = {
 	disconnected: "robot",
 	idle: "face",
-	busy: "code",
+	busy: "scope",
 	attention: "pulse",
 	error: "smoke",
 	sleep: "zzz"
@@ -408,6 +408,18 @@ export function setHostApp(name: string, app: string): void {
 /** The auto-detected host app for `name`, if one has been learned. */
 export function getHostApp(name: string): string | undefined {
 	return hostAppByName.get(name);
+}
+
+// The session's working directory (local sessions only), so a press can open the
+// exact VS Code window for that folder on Windows.
+const cwdByName = new Map<string, string>();
+
+export function setHostCwd(name: string, cwd: string): void {
+	if (cwd) cwdByName.set(name, cwd);
+}
+
+export function getHostCwd(name: string): string | undefined {
+	return cwdByName.get(name);
 }
 
 /** Snapshot of learned host apps (for /health). */
