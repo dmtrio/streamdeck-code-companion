@@ -410,6 +410,18 @@ export function getHostApp(name: string): string | undefined {
 	return hostAppByName.get(name);
 }
 
+// The session's working directory (local sessions only), so a press can open the
+// exact VS Code window for that folder on Windows.
+const cwdByName = new Map<string, string>();
+
+export function setHostCwd(name: string, cwd: string): void {
+	if (cwd) cwdByName.set(name, cwd);
+}
+
+export function getHostCwd(name: string): string | undefined {
+	return cwdByName.get(name);
+}
+
 /** Snapshot of learned host apps (for /health). */
 export function hostApps(): Record<string, string> {
 	return Object.fromEntries(hostAppByName);

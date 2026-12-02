@@ -20,7 +20,7 @@ import { basename } from "node:path";
 import streamDeck from "@elgato/streamdeck";
 
 import { loadConfig } from "./config";
-import { hostApps, setHostApp, type SessionState, setState, watchedNames } from "./keys";
+import { hostApps, setHostApp, setHostCwd, type SessionState, setState, watchedNames } from "./keys";
 
 const log = streamDeck.logger.createScope("bridge");
 
@@ -112,17 +112,17 @@ function classifyNotification(p: HookPayload): SessionState | null {
  * process tree), so pressing the key can focus it. Only for local sessions — a
  * remote session's host app can't be focused on this Mac.
  */
-function captureHostApp(req: IncomingMessage, button: string): void {
-	const appHeader = req.headers["x-claude-host-app"];
-	const app = (Array.isArray(appHeader) ? appHeader[0] : appHeader)?.trim();
-	if (!app) return;
-
+function captureHostApp(req: IncomingMessage, button: string, cwd?: string): void {
 	const hostHeader = req.headers["x-claude-host"];
 	const host = (Array.isArray(hostHeader) ? hostHeader[0] : hostHeader)?.trim().toLowerCase();
 	const local = hostname().split(".")[0].toLowerCase();
 	if (host && host !== local) return;
 
-	setHostApp(button, app);
+	if (cwd) setHostCwd(button, cwd);
+
+	const appHeader = req.headers["x-claude-host-app"];
+	const app = (Array.isArray(appHeader) ? appHeader[0] : appHeader)?.trim();
+	if (app) setHostApp(button, app);
 }
 
 function resolveButton(req: IncomingMessage, payload: HookPayload): string {
@@ -157,7 +157,7 @@ function handleEvent(req: IncomingMessage, body: string): void {
 		return;
 	}
 
-	captureHostApp(req, button);
+	captureHostApp(req, button, payload.cwd);
 
 	const state = explicitState(req) ?? classify(payload);
 	if (!state) {
