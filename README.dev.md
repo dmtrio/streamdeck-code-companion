@@ -26,11 +26,21 @@ sleep | offline | error`):
 | Hook event | State |
 |------------|-------|
 | `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | `busy` |
+| `PreToolUse` on `Bash`/`PowerShell` | `shell`, or `factory` if the command matches `factoryPatterns` |
+| `PostToolUse` on a *background* factory command | stays `factory` (otherwise `busy`) |
+| `SubagentStart` / `SubagentStop` | no state change; drives the sub-agent count badge |
 | `Notification` (`permission_prompt` / `elicitation_dialog`) | `question` |
 | `Stop`, `SessionStart` | `idle` |
 | `Notification` (`idle_prompt`) | `sleep` |
 | `StopFailure`, `PostToolUseFailure` | `error` |
 | `SessionEnd` | `offline` |
+
+`shell` renders as plain busy for its first `SHELL_GRACE_MS` (800 ms, `keys.ts`) so
+the many sub-second Bash calls don't flicker the prompt. The busy-timeout watchdog
+covers `shell` but deliberately not `factory` (factory runs take hours). The sub-agent
+count is a per-name id set in `keys.ts`, cleared whenever the state goes to
+`idle`/`sleep`/`offline`, and overlaid on any built-in image by `withSubagentBadge()`
+(custom animations don't get the badge).
 
 `error` is also settable directly via the `X-Claude-State` header, bypassing event
 mapping (see "Flagging errors" in the user README) — useful because a plain tool
@@ -65,7 +75,8 @@ image per tick. Three modules:
   the browser preview. Each state is a function returning an SVG string, authored on
   a 144×144 canvas (scales cleanly to the 72×72 Mini). Animated states take a frame
   index / phase (`busyFrame`, `busyRainFrame`, `busyCodeFrame`, `sleepFrame`,
-  `errorFrame`, `questionPulseFrame`, `questionWiggleFrame`); static ones don't
+  `errorFrame`, `shellFrame`, `factoryFrame`, `questionPulseFrame`,
+  `questionWiggleFrame`); static ones don't
   (`idleSvg`, `questionSvg`, `neutralSvg`, `robotOutlineSvg`, `unconfiguredSvg`).
 - **`src/keys.ts`** — the painter and the name→keys registry.
 - **`src/animations.ts`** — loads user-authored custom animations (Node-only; kept

@@ -53,6 +53,9 @@
 				<option value="rain">busy (matrix rain)</option>
 				<option value="code">busy (code keywords)</option>
 				<option value="slot">busy (slot machine)</option>
+				<option value="shell">shell running (prompt)</option>
+				<option value="factory">factory running (conveyor)</option>
+				<option value="factorybadge">factory + 3 sub-agents (badge)</option>
 				<option value="islot">idle (slot machine, still)</option>
 				<option value="idle">idle (blink)</option>
 				<option value="sleep">sleep</option>
@@ -113,7 +116,7 @@
 			var slotHeld = 0;
 			var SLOT_SETTLE_MS = 1800; // keep in sync with keys.ts
 			var SLOT_DEMO_HOLD_MS = 1500; // preview only: pause on the result before replaying
-			var FRAMEY = { busy: 1, rain: 1, slot: 1, error: 1, sleep: 1 }; // frame-index-driven states
+			var FRAMEY = { busy: 1, rain: 1, slot: 1, error: 1, sleep: 1, shell: 1, factory: 1, factorybadge: 1 }; // frame-index-driven states
 
 			function svgFor(state, label) {
 				switch (state) {
@@ -121,6 +124,9 @@
 					case "rain": return Render.busyRainFrame(label, frame);
 					case "code": return Render.busyCodeFrame(label, codeWord, codeColor);
 					case "slot": return Render.busySlotFrame(label, frame);
+					case "shell": return Render.shellFrame(label, frame);
+					case "factory": return Render.factoryFrame(label, frame);
+					case "factorybadge": return Render.withSubagentBadge(Render.factoryFrame(label, frame), 3);
 					case "islot": return Render.idleSlotFrame(label);
 					case "qslot": return Render.questionSlotFrame(label, slotP, slotHeld);
 					case "eslot": return Render.errorSlotFrame(label, slotP, slotHeld);

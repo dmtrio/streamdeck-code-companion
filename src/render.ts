@@ -55,7 +55,7 @@ function frame(bg: string, inner: string, label: string, labelFill: string): str
  * `screenBg`. Screen content is layered on top by each state. Defines a clip
  * path (`rb-screen`) so animated content stays inside the display.
  */
-function robotChassis(screenBg: string): string {
+function robotChassis(screenBg: string, antennae = true): string {
 	const orange = "#f97316";
 	const outline = "#1f2937";
 	return (
@@ -65,11 +65,13 @@ function robotChassis(screenBg: string): string {
 		+ `</linearGradient>`
 		+ `<clipPath id="rb-screen"><rect x="${SCR.x}" y="${SCR.y}" width="${SCR.w}" height="${SCR.h}" rx="8"/></clipPath>`
 		+ `</defs>`
-		// short antennae
-		+ `<line x1="60" y1="32" x2="55" y2="21" stroke="#9aa3ad" stroke-width="3" stroke-linecap="round"/>`
-		+ `<line x1="84" y1="32" x2="89" y2="21" stroke="#9aa3ad" stroke-width="3" stroke-linecap="round"/>`
-		+ `<circle cx="55" cy="19" r="6" fill="${orange}"/><circle cx="53.4" cy="17.4" r="1.8" fill="#fde68a"/>`
-		+ `<circle cx="89" cy="19" r="6" fill="${orange}"/><circle cx="87.4" cy="17.4" r="1.8" fill="#fde68a"/>`
+		// short antennae (omitted when a hard hat sits on top)
+		+ (antennae
+			? `<line x1="60" y1="32" x2="55" y2="21" stroke="#9aa3ad" stroke-width="3" stroke-linecap="round"/>`
+				+ `<line x1="84" y1="32" x2="89" y2="21" stroke="#9aa3ad" stroke-width="3" stroke-linecap="round"/>`
+				+ `<circle cx="55" cy="19" r="6" fill="${orange}"/><circle cx="53.4" cy="17.4" r="1.8" fill="#fde68a"/>`
+				+ `<circle cx="89" cy="19" r="6" fill="${orange}"/><circle cx="87.4" cy="17.4" r="1.8" fill="#fde68a"/>`
+			: "")
 		// ears
 		+ `<rect x="19" y="54" width="11" height="26" rx="4" fill="#4b5563" stroke="${outline}" stroke-width="2"/>`
 		+ `<rect x="114" y="54" width="11" height="26" rx="4" fill="#4b5563" stroke="${outline}" stroke-width="2"/>`
@@ -458,6 +460,102 @@ export function idleSlotFrame(label: string): string {
 	];
 	const screen = slotScreen([0, 0, 0], strips);
 	return frame("#0b1220", robotChassis("#06222b") + screen + robotScreenBezel("#06222b"), label, "#cbd5e1");
+}
+
+// --- shell + factory ---------------------------------------------------------
+
+/**
+ * Shell running: a terminal prompt on the robot's screen — a green `>` chevron with a
+ * blinking block cursor, and a thin progress sweep underneath that keeps moving so a
+ * long command reads as "working", not "frozen". Loops over {@link BUSY_FRAME_COUNT}.
+ */
+export function shellFrame(label: string, frameIndex: number): string {
+	const f = frameIndex % BUSY_FRAME_COUNT;
+	const green = "#4ade80";
+	const cursorOn = f < BUSY_FRAME_COUNT / 2;
+	const trackX = 46;
+	const trackW = 52;
+	const barW = 18;
+	// The sweep enters from the left and leaves on the right; clamp it to the track by hand
+	// (the device rasterizer ignores clip-path).
+	const x = trackX - barW + (f / BUSY_FRAME_COUNT) * (trackW + barW);
+	const x0 = Math.max(trackX, x);
+	const x1 = Math.min(trackX + trackW, x + barW);
+	const screen =
+		`<polyline points="50,52 64,61 50,70" fill="none" stroke="${green}" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>`
+		+ (cursorOn
+			? `<rect x="71" y="52" width="13" height="19" rx="1.5" fill="${green}"/>`
+			: `<rect x="71" y="67" width="13" height="4" rx="1" fill="${green}"/>`)
+		+ `<rect x="${trackX}" y="79" width="${trackW}" height="4" rx="2" fill="#0f3d22"/>`
+		+ (x1 > x0 ? `<rect x="${x0.toFixed(1)}" y="79" width="${(x1 - x0).toFixed(1)}" height="4" rx="2" fill="#86efac"/>` : "");
+	return frame("#0b1220", robotChassis("#04140a") + screen, label, "#86efac");
+}
+
+/** Yellow hard hat sitting on the robot's head (replaces the antennae). */
+function hardHat(): string {
+	return (
+		`<path d="M37 36 C37 10 107 10 107 36 Z" fill="#facc15" stroke="#a16207" stroke-width="3" stroke-linejoin="round"/>`
+		+ `<rect x="66" y="14" width="12" height="22" fill="#f59e0b"/>`
+		+ `<rect x="31" y="33" width="82" height="8" rx="4" fill="#fbbf24" stroke="#a16207" stroke-width="2.5"/>`
+	);
+}
+
+/**
+ * Software factory: a hard-hatted robot whose screen shows crates riding a conveyor
+ * belt. Crates and belt tread both advance 80px per loop (crate spacing is 40px, so the
+ * loop is seamless) and the tread period (16px) is a multiple of the per-frame step
+ * (4px), so the belt doesn't strobe.
+ */
+export function factoryFrame(label: string, frameIndex: number): string {
+	const t = (frameIndex % BUSY_FRAME_COUNT) / BUSY_FRAME_COUNT;
+	const L = 80; // px travelled per loop
+	const left = SCR.left;
+	const right = SCR.right;
+	const boxW = 18;
+	const beltY = 69;
+	let body = "";
+
+	// crates (clamped to the screen by hand — the device ignores clip-path)
+	for (let k = 0; k < 2; k++) {
+		const bx = left - boxW + ((t + k * 0.5) % 1) * L;
+		const x0 = Math.max(left, bx);
+		const x1 = Math.min(right, bx + boxW);
+		if (x1 <= x0) continue;
+		const y = beltY - boxW;
+		body += `<rect x="${x0.toFixed(1)}" y="${y}" width="${(x1 - x0).toFixed(1)}" height="${boxW}" fill="#f59e0b" stroke="#92400e" stroke-width="1.5"/>`;
+		const mid = bx + boxW / 2;
+		if (mid > left + 1 && mid < right - 1) {
+			body += `<line x1="${mid.toFixed(1)}" y1="${y}" x2="${mid.toFixed(1)}" y2="${y + 7}" stroke="#92400e" stroke-width="1.5"/>`;
+		}
+	}
+
+	// belt, tread, and end rollers
+	body += `<rect x="${left}" y="${beltY}" width="${right - left}" height="9" fill="#4b5563"/>`;
+	for (let i = -1; i < 6; i++) {
+		const dx = left + i * 16 + ((t * L) % 16);
+		const x0 = Math.max(left, dx);
+		const x1 = Math.min(right, dx + 6);
+		if (x1 > x0) body += `<rect x="${x0.toFixed(1)}" y="${beltY + 3.5}" width="${(x1 - x0).toFixed(1)}" height="2" fill="#d1d5db"/>`;
+	}
+	body += `<circle cx="${left + 5}" cy="${beltY + 4.5}" r="4.5" fill="#9ca3af" stroke="#374151" stroke-width="1.5"/>`
+		+ `<circle cx="${right - 5}" cy="${beltY + 4.5}" r="4.5" fill="#9ca3af" stroke="#374151" stroke-width="1.5"/>`;
+
+	return frame("#0b1220", robotChassis("#1a1206", false) + body + hardHat(), label, "#fcd34d");
+}
+
+/**
+ * Overlay a small sky-blue count badge (running sub-agents) in the key's top-right
+ * corner. Works on any SVG above by splicing in before the closing tag.
+ */
+export function withSubagentBadge(svg: string, count: number): string {
+	if (count <= 0) return svg;
+	const text = count > 9 ? "9+" : String(count);
+	const badge =
+		`<circle cx="124" cy="20" r="14" fill="#38bdf8" stroke="#0b1220" stroke-width="3"/>`
+		+ `<text x="124" y="${count > 9 ? 25 : 26}" text-anchor="middle" font-family="-apple-system,Helvetica,Arial,sans-serif" `
+		+ `font-size="${count > 9 ? 15 : 19}" font-weight="800" fill="#0b1220">${text}</text>`;
+	const i = svg.lastIndexOf("</svg>");
+	return i < 0 ? svg : svg.slice(0, i) + badge + svg.slice(i);
 }
 
 /** Needs your input — robot with a bold amber "?" (base / static). */

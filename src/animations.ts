@@ -29,8 +29,8 @@ export function isCustom(style: string | undefined): style is string {
 	return !!style && style.startsWith(CUSTOM_PREFIX);
 }
 
-/** The six selectable states, in Property-Inspector order. */
-export type StateKey = "disconnected" | "idle" | "busy" | "attention" | "error" | "sleep";
+/** The selectable states, in Property-Inspector order. */
+export type StateKey = "disconnected" | "idle" | "busy" | "attention" | "error" | "sleep" | "shell" | "factory";
 
 /** Built-in options per state; `value` is the style id understood by the painter (keys.ts). */
 export const BUILTIN: Record<StateKey, { value: string; label: string }[]> = {
@@ -58,7 +58,9 @@ export const BUILTIN: Record<StateKey, { value: string; label: string }[]> = {
 		{ value: "smoke", label: "Smoke" },
 		{ value: "slot", label: "Slot machine (XXX)" }
 	],
-	sleep: [{ value: "zzz", label: "Zzz" }]
+	sleep: [{ value: "zzz", label: "Zzz" }],
+	shell: [{ value: "prompt", label: "Prompt + progress sweep" }],
+	factory: [{ value: "belt", label: "Hard hat + conveyor belt" }]
 };
 
 /** Maps a Property-Inspector datasource event name to the state it populates. */
@@ -68,7 +70,9 @@ export const DATASOURCE: Record<string, StateKey> = {
 	animsBusy: "busy",
 	animsAttention: "attention",
 	animsError: "error",
-	animsSleep: "sleep"
+	animsSleep: "sleep",
+	animsShell: "shell",
+	animsFactory: "factory"
 };
 
 /** Root folder for drop-in animations (sibling of bridge.json; survives plugin reinstalls). */

@@ -35,6 +35,8 @@ export type SessionSettings = {
 	attentionStyle?: string;
 	errorStyle?: string;
 	sleepStyle?: string;
+	shellStyle?: string;
+	factoryStyle?: string;
 	/** Minutes idle before the key sleeps (string from the PI field); blank/0 = never. */
 	sleepAfter?: string;
 	/** Minutes busy with no activity before reverting to idle (string from the PI field); blank/0 = never. */
@@ -52,6 +54,8 @@ function toOptions(s: SessionSettings): KeyOptions {
 		attention: s.attentionStyle ?? s.questionStyle,
 		error: s.errorStyle,
 		sleep: s.sleepStyle,
+		shell: s.shellStyle,
+		factory: s.factoryStyle,
 		sleepAfterMin: Number(s.sleepAfter) || 0,
 		busyTimeoutMin: Number(s.busyTimeout) || 0
 	};
