@@ -24,6 +24,7 @@ import {
 	busySlotFrame,
 	errorFrame,
 	errorSlotFrame,
+	factoryFrame,
 	idleSlotFrame,
 	idleSvg,
 	neutralSvg,
@@ -33,13 +34,15 @@ import {
 	questionWiggleFrame,
 	randomCodeToken,
 	robotOutlineSvg,
+	shellFrame,
 	SLEEP_FRAME_COUNT,
 	sleepFrame,
-	unconfiguredSvg
+	unconfiguredSvg,
+	withSubagentBadge
 } from "./render";
 import { customFrameCount, customImage, isCustom } from "./animations";
 
-export type SessionState = "busy" | "question" | "idle" | "offline" | "error" | "sleep";
+export type SessionState = "busy" | "question" | "idle" | "offline" | "error" | "sleep" | "shell" | "factory";
 
 /** Per-key animation choice for each state: a built-in style id or `custom:<dir>`. */
 export type KeyStyles = {
@@ -49,6 +52,8 @@ export type KeyStyles = {
 	attention: string;
 	error: string;
 	sleep: string;
+	shell: string;
+	factory: string;
 };
 
 /** Per-key options carried in from the Property Inspector. */
@@ -65,8 +70,17 @@ const DEFAULT_STYLES: KeyStyles = {
 	busy: "code",
 	attention: "pulse",
 	error: "smoke",
-	sleep: "zzz"
+	sleep: "zzz",
+	shell: "prompt",
+	factory: "belt"
 };
+
+/**
+ * A shell command that finishes within this long keeps showing the busy animation —
+ * most Bash calls are sub-second (`git status`), and flashing the prompt for each one
+ * would just flicker. Only a command that has been running a moment shows as "shell".
+ */
+const SHELL_GRACE_MS = 800;
 
 /** ~17 fps base tick. Per-key repaints are de-duped, so a slow style costs nothing extra. */
 const FRAME_MS = 60;
@@ -90,6 +104,9 @@ const startedAtByName = new Map<string, number>();
 const sleepAfterMsByName = new Map<string, number>();
 const busyTimeoutMsByName = new Map<string, number>();
 const lastImgById = new Map<string, string>();
+/** Sub-agents currently running per session name (ids from SubagentStart/SubagentStop). */
+const subagentsByName = new Map<string, Set<string>>();
+let anonSubagent = 0;
 
 // Per-name schedules for the time-derived built-ins.
 const codeByName = new Map<string, { beat: number; word: string; color: string }>();
@@ -179,6 +196,9 @@ function imageFor(name: string, id: string, state: SessionState, elapsed: number
 	const sleepMs = sleepAfterMsByName.get(name) ?? 0;
 	// Sleep is reached two ways: an explicit "sleep" state (Claude's idle_prompt), or
 	// the per-key idle timer expiring. Restart the sleep animation from frame 0 either way.
+	// A just-started shell command still reads as plain busy (see SHELL_GRACE_MS).
+	if (state === "shell" && elapsed < SHELL_GRACE_MS) return imageFor(name, id, "busy", elapsed);
+
 	const fromTimeout = state === "idle" && sleepMs > 0 && elapsed >= sleepMs;
 	const asleep = state === "sleep" || fromTimeout;
 	const sleepElapsed = fromTimeout ? elapsed - sleepMs : elapsed;
@@ -218,6 +238,12 @@ function imageFor(name: string, id: string, state: SessionState, elapsed: number
 			}
 			return questionPulseFrame(name, Math.floor(elapsed / 850) % 2 === 1);
 		};
+	} else if (state === "shell") {
+		style = st.shell;
+		builtin = () => shellFrame(name, Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT);
+	} else if (state === "factory") {
+		style = st.factory;
+		builtin = () => factoryFrame(name, Math.floor(elapsed / FRAME_MS) % BUSY_FRAME_COUNT);
 	} else {
 		style = st.error;
 		builtin = () =>
@@ -230,7 +256,8 @@ function imageFor(name: string, id: string, state: SessionState, elapsed: number
 		const img = customImage(style, name, asleep ? sleepElapsed : elapsed);
 		if (img) return img; // else the folder vanished — fall through to the built-in
 	}
-	return toImage(builtin());
+	const subagents = state === "offline" ? 0 : (subagentsByName.get(name)?.size ?? 0);
+	return toImage(withSubagentBadge(builtin(), subagents));
 }
 
 /** Whether a key's current style changes over time (so the name needs a ticking timer). */
@@ -239,6 +266,10 @@ function animates(state: SessionState, st: KeyStyles, sleepMs: number): boolean 
 		case "busy":
 		case "error":
 			return true;
+		case "shell": // the grace period shows busy first, so always tick
+			return true;
+		case "factory":
+			return isCustom(st.factory) ? customFrameCount(st.factory) > 1 : true;
 		case "sleep":
 			return isCustom(st.sleep) ? customFrameCount(st.sleep) > 1 : true; // built-in z's animate
 		case "idle":
@@ -264,7 +295,9 @@ function paintTick(name: string): void {
 	// single long-running tool would otherwise false-trip to idle. Not applied to
 	// "question": a pending prompt may legitimately wait a long time, and reverting it
 	// to idle would hide that something needs you.
-	if (state === "busy") {
+	// A shell command is covered too: an interrupted one fires no hook either. Not "factory" —
+	// a software-factory run legitimately takes hours.
+	if (state === "busy" || state === "shell") {
 		const t = busyTimeoutMsByName.get(name) ?? 0;
 		if (t > 0 && elapsed >= t) {
 			setState(name, "idle");
@@ -331,7 +364,9 @@ export function attach(action: KeyAction, rawName: string, opts: KeyOptions = {}
 		busy: opts.busy ?? DEFAULT_STYLES.busy,
 		attention: opts.attention ?? DEFAULT_STYLES.attention,
 		error: opts.error ?? DEFAULT_STYLES.error,
-		sleep: opts.sleep ?? DEFAULT_STYLES.sleep
+		sleep: opts.sleep ?? DEFAULT_STYLES.sleep,
+		shell: opts.shell ?? DEFAULT_STYLES.shell,
+		factory: opts.factory ?? DEFAULT_STYLES.factory
 	};
 
 	bucket(name).set(id, action);
@@ -367,6 +402,7 @@ export function detach(id: string): void {
 		codeByName.delete(name);
 		blinkByName.delete(name);
 		wiggleByName.delete(name);
+		subagentsByName.delete(name);
 		// stateByName / sleepAfterMsByName kept: a key reappearing restores its last state.
 	}
 }
@@ -379,6 +415,10 @@ export function setState(name: string, state: SessionState): boolean {
 	const b = actionsByName.get(name);
 	if (!b || b.size === 0) return false;
 
+	// Once the turn is over (or the session gone) no sub-agent can still be running; this
+	// also self-heals the count if a SubagentStop was ever missed.
+	if (state === "idle" || state === "sleep" || state === "offline") subagentsByName.delete(name);
+
 	stateByName.set(name, state);
 	startedAtByName.set(name, Date.now());
 	codeByName.delete(name);
@@ -389,6 +429,44 @@ export function setState(name: string, state: SessionState): boolean {
 	paintTick(name);
 	startTimerIfNeeded(name);
 	return true;
+}
+
+/** Repaint every key watching `name` right now (state unchanged), e.g. after the badge count moves. */
+function repaint(name: string): boolean {
+	const b = actionsByName.get(name);
+	if (!b || b.size === 0) return false;
+	for (const id of b.keys()) lastImgById.delete(id);
+	paintTick(name);
+	return true;
+}
+
+/**
+ * A sub-agent started for session `name`. `id` is the hook's `agent_id` (may be empty on
+ * older builds, in which case a synthetic id keeps the count right).
+ * @returns `true` when a key watches the name.
+ */
+export function subagentStart(name: string, id: string): boolean {
+	let set = subagentsByName.get(name);
+	if (!set) {
+		set = new Set();
+		subagentsByName.set(name, set);
+	}
+	set.add(id || `anon-${++anonSubagent}`);
+	return repaint(name);
+}
+
+/** A sub-agent finished. With no id, retire the oldest one so the count still falls. */
+export function subagentStop(name: string, id: string): boolean {
+	const set = subagentsByName.get(name);
+	if (set) {
+		if (id && set.has(id)) set.delete(id);
+		else {
+			const first = set.values().next();
+			if (!first.done) set.delete(first.value);
+		}
+		if (set.size === 0) subagentsByName.delete(name);
+	}
+	return repaint(name);
 }
 
 /** Names currently watched by at least one key (for /health and logging). */

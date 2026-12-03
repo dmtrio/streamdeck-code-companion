@@ -7,11 +7,15 @@ retro-robot whose screen changes with what the session is doing:
 | State | What the key shows | When |
 |-------|--------------------|------|
 | **Busy** | scrolling oscilloscope (or matrix rain / code keywords) | the session is working — you submitted a prompt or a tool is running |
+| **Shell running** | a green `>` prompt with a blinking cursor and a moving progress sweep | a Bash/PowerShell command has been running for a moment (quick commands stay on Busy) |
+| **Factory running** | a hard-hatted robot watching crates ride a conveyor belt | the command is a software-factory run — by default anything mentioning `archon` (see [Configuration reference](#configuration-reference)) |
 | **Attention** | an amber `?` (static, pulsing, or wiggling) | the session is waiting on you — a permission or input prompt |
 | **Idle / ready** | a calm robot face that blinks now and then | the session just finished its turn |
 | **Sleep** | the robot asleep with rising `z`s | the session has been waiting a while (Claude's idle prompt) or sat past your sleep timer |
 | **Error** | red-X eyes with smoke | a tool failed, the turn errored, or a script flagged it (see [Flagging errors](#flagging-errors)) |
 | **Disconnected** | a dim dot (or a grey robot outline) | no session is connected |
+
+While sub-agents are running, a small blue badge in the top-right corner shows how many.
 
 Updates are event-driven via Claude Code hooks — no polling. Works identically for
 local sessions and remote sessions over SSH. Pressing a key brings the session's
@@ -45,7 +49,7 @@ The keys appear under **Code Companion → Session** in the Stream Deck app.
    e.g. `frontend`, `remote-api`. This is the name the key watches. (An
    unconfigured key shows a dashed "set name" placeholder.)
 3. Optionally pick a different **animation per state** (Busy, Idle, Attention,
-   Error, Disconnected, Sleep) from the dropdowns — and add your own; see
+   Error, Disconnected, Sleep, Shell running, Factory running) from the dropdowns — and add your own; see
    [Custom animations](#custom-animations).
 4. **Sleep timer (min):** how long a connected session may sit idle before the key
    shows the Sleep animation. Blank or `0` = never sleeps.
@@ -108,7 +112,15 @@ State changes are driven by Claude Code hooks calling a small notifier script.
   `~/.claude/hooks/` and `chmod +x` it.
 - Wire it into `~/.claude/settings.json` for these events: `UserPromptSubmit`,
   `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionStart`, `SessionEnd`,
-  and — for the error/sleep states — `PostToolUseFailure` and `StopFailure`.
+  and — for the error/sleep states — `PostToolUseFailure` and `StopFailure`. Add
+  `SubagentStart` and `SubagentStop` for the sub-agent count badge. The shell/factory
+  states come from `PreToolUse`/`PostToolUse` on the `Bash` and `PowerShell` tools, so
+  those two hooks must not be restricted by a matcher that excludes them.
+
+A shell command that is interrupted (Esc) fires no hook, so the key stays on Shell until
+the next event — the **Busy timeout** below covers Shell too. A factory run started in
+the background (`run_in_background`) keeps showing Factory until the next tool call or
+the end of the turn.
 
 `UserPromptSubmit` is what flips a key to **busy the instant you submit** — without
 it, busy only fires once a tool runs, so think-first turns look laggy. Claude Code
@@ -171,7 +183,8 @@ mycmd || curl -s localhost:8765/event \
   -H 'X-Claude-Button: frontend' -H 'X-Claude-State: error' -d '{}'
 ```
 
-Any of `busy`, `question`, `idle`, `offline`, `error` works in `X-Claude-State`.
+Any of `busy`, `question`, `idle`, `offline`, `error`, `sleep`, `shell`, `factory` works
+in `X-Claude-State` — so a factory script can also flag itself with `X-Claude-State: factory`.
 
 ## Configuration reference
 
@@ -182,6 +195,7 @@ Any of `busy`, `question`, `idle`, `offline`, `error` works in `X-Claude-State`.
 | `host` | `127.0.0.1` | set to `0.0.0.0` / tunnel IP for WireGuard |
 | `port` | `8765` | listen port |
 | `token` | _(none)_ | require `X-Bridge-Token`; strongly advised when not on loopback |
+| `factoryPatterns` | `["\\barchon\\b"]` | case-insensitive regexes; a Bash/PowerShell command matching any shows **Factory** instead of **Shell** |
 
 Notifier environment variables (read by `notify-streamdeck.sh`):
 
